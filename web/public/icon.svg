@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Saathi Family Icon">
+  <rect width="512" height="512" rx="112" fill="#0E7490" />
+  <rect x="36" y="36" width="440" height="440" rx="88" fill="#155E75" />
+  <circle cx="256" cy="184" r="56" fill="#F8F7F4" />
+  <path d="M148 356c0-56 48-96 108-96s108 40 108 96v24H148v-24z" fill="#F8F7F4" />
+  <circle cx="372" cy="144" r="32" fill="#F59E0B" />
+</svg>

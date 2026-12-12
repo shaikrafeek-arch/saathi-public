@@ -1,0 +1,144 @@
+{
+  "name": "Saathi Error DLQ Handler",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "dlq-error-trigger-node",
+      "name": "Catch Workflow Error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const payload = $input.first()?.json || {};\nconst exec = payload.execution || {};\nconst wf = payload.workflow || {};\nconst errObj = exec.error || payload.error || {};\n\nconst redact = (val) => String(val || '')\n  .replace(/EAA[A-Za-z0-9_-]{12,}/g, '[REDACTED_TOKEN]')\n  .replace(/AIza[0-9A-Za-z_-]{16,}/g, '[REDACTED_KEY]')\n  .replace(/eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}/g, '[REDACTED_JWT]')\n  .replace(/\\bsk-[A-Za-z0-9_-]{16,}/g, '[REDACTED_KEY]')\n  .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/gi, '[REDACTED_EMAIL]')\n  .replace(/\\b[A-Z]{5}\\d{4}[A-Z]\\b/gi, '[REDACTED_PAN]')\n  .replace(/\\+\\d[\\d\\s().-]{7,}\\d/g, '[REDACTED_PHONE]')\n  .replace(/\\b\\d{4}[\\s.-]?\\d{4}[\\s.-]?\\d{4}\\b/g, '[REDACTED_ID]')\n  .replace(/\\b\\d[\\d\\s().-]{7,}\\d\\b/g, '[REDACTED_PHONE]')\n  .replace(/\\s+/g, ' ')\n  .trim();\n\nconst workflowName = redact(wf.name || 'Unknown Saathi Workflow').slice(0, 80);\nconst workflowId = String(wf.id || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40);\nconst executionId = String(exec.id || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40);\nconst failedNode = redact(exec.lastNodeExecuted || errObj.node?.name || 'Unknown Node').slice(0, 80);\nconst errorMessage = redact(errObj.message || errObj.description || 'Workflow execution failed').slice(0, 240);\nconst istTime = new Date(Date.now() + 330 * 60 * 1000).toISOString().replace('T', ' ').slice(0, 19) + ' IST';\nconst phoneNumberId = String($env.META_PHONE_NUMBER_ID || '').trim();\n\nconst alertText = [\n  '⚠️ *Saathi System Alert (DLQ)*',\n  '• *Workflow:* ' + workflowName + (workflowId ? ' (' + workflowId + ')' : ''),\n  '• *Node:* ' + failedNode,\n  '• *Execution:* #' + (executionId || 'n/a') + ' · ' + istTime,\n  '• *Summary:* ' + errorMessage,\n  'No message content or patient PHI is included in this alert.',\n].join('\\n');\n\nreturn [{\n  json: {\n    workflowName,\n    workflowId,\n    executionId,\n    failedNode,\n    errorMessage,\n    istTime,\n    phoneNumberId,\n    alertText,\n  },\n}];"
+      },
+      "id": "dlq-sanitize-error-code",
+      "name": "Sanitize Error & Build DLQ Record",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        160
+      ],
+      "notes": "DIR-20: Redacts PII/PHI/tokens from error payloads before logging or alerting caregivers."
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "wf-saathi-notify",
+          "cachedResultName": "Notify Saathi family WhatsApp"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "notificationType",
+              "displayName": "notificationType",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "targetScope",
+              "displayName": "targetScope",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "excludePhone",
+              "displayName": "excludePhone",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "messageBody",
+              "displayName": "messageBody",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "phoneNumberId",
+              "displayName": "phoneNumberId",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": false
+            }
+          ],
+          "value": {
+            "notificationType": "system_dlq_alert",
+            "targetScope": "caregivers",
+            "excludePhone": "",
+            "messageBody": "={{ $json.alertText }}",
+            "phoneNumberId": "={{ $json.phoneNumberId }}"
+          }
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "id": "dlq-alert-caregivers-node",
+      "name": "Notify Caregivers of Workflow Failure",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        540,
+        160
+      ],
+      "onError": "continueRegularOutput",
+      "notes": "Sends PII-redacted system failure alert to caregivers without risking infinite error loops."
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Catch Workflow Error": {
+      "main": [
+        [
+          {
+            "node": "Sanitize Error & Build DLQ Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sanitize Error & Build DLQ Record": {
+      "main": [
+        [
+          {
+            "node": "Notify Caregivers of Workflow Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timezone": "Asia/Kolkata"
+  },
+  "meta": {},
+  "tags": []
+}

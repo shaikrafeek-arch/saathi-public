@@ -1,0 +1,357 @@
+{
+  "name": "Send Saathi WhatsApp voice audio",
+  "nodes": [
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "recipientPhone"
+            },
+            {
+              "name": "textBody"
+            },
+            {
+              "name": "phoneNumberId"
+            }
+          ]
+        }
+      },
+      "id": "5cf3875e-0f92-4781-8775-062f02820fa6",
+      "name": "Receive Voice Request",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        0,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "has-phone-and-text",
+              "leftValue": "={{ Boolean(String($('Receive Voice Request').first().json.recipientPhone || '').replace(/[^0-9]/g, '') && String($('Receive Voice Request').first().json.textBody || '').trim()) }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "rightValue": ""
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "dfbb708c-d911-4b3b-90b1-627ec0403211",
+      "name": "Filter Non-Empty Voice Request",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.4,
+      "position": [
+        224,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "audio",
+        "model": "tts-1-hd",
+        "input": "={{ (() => { const parts = Array.isArray($json?.content?.parts) ? $json.content.parts.map(p => p.text || '').join(' ').trim() : ''; const devanagari = String(parts || $json?.text || '').replace(/[*_`#•\"']/g, '').replace(/\\s+/g, ' ').trim(); if (devanagari && !devanagari.toLowerCase().startsWith('error')) return devanagari.slice(0, 3500); return String($('Receive Voice Request').first().json.textBody || '').replace(/[\\u{1F300}-\\u{1FAFF}\\u{2600}-\\u{27BF}\\uFE0F]/gu, '').replace(/[*_`#•]/g, '').replace(/₹/g, 'rupees ').replace(/@/g, ' at ').replace(/\\r?\\n+/g, '. ').replace(/\\s+/g, ' ').trim().slice(0, 3500); })() }}",
+        "voice": "nova",
+        "options": {
+          "response_format": "mp3",
+          "speed": 0.92,
+          "binaryPropertyOutput": "data"
+        }
+      },
+      "id": "42e17f3c-481d-4e5c-9284-47c702a35644",
+      "name": "Generate Dakhini Speech",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 2.3,
+      "position": [
+        576,
+        128
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "openAiApi": {
+          "id": null,
+          "name": "Gateway credits"
+        }
+      },
+      "onError": "continueErrorOutput",
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "phoneNumberId": "={{ String($('Receive Voice Request').first().json.phoneNumberId || $env.META_PHONE_NUMBER_ID || '').trim() }}",
+        "recipientPhoneNumber": "={{ String($('Receive Voice Request').first().json.recipientPhone || '').replace(/[^0-9]/g, '') }}",
+        "messageType": "audio",
+        "mediaPath": "useMedian8n",
+        "additionalFields": {}
+      },
+      "id": "3ebcef9c-766e-4749-99e7-ca3617cb8aec",
+      "name": "Send WhatsApp Audio",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1.1,
+      "position": [
+        816,
+        48
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
+      "webhookId": "5bb68def-2d65-4f65-969c-49a729c6716b",
+      "credentials": {
+        "whatsAppApi": {
+          "id": "cred-saathi-whatsapp",
+          "name": "Saathi WhatsApp API"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "voice-fail-ok",
+              "name": "ok",
+              "type": "boolean",
+              "value": false
+            },
+            {
+              "id": "voice-fail-sent",
+              "name": "audioSent",
+              "type": "boolean",
+              "value": false
+            },
+            {
+              "id": "voice-fail-reason",
+              "name": "reason",
+              "type": "string",
+              "value": "={{ $json.error?.message || 'tts_or_audio_upload_failed' }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "53a7ea1c-c2e9-416e-b3b5-d3168f8fad54",
+      "name": "Return Voice Fallback",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        1056,
+        224
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "voice-ok",
+              "name": "ok",
+              "type": "boolean",
+              "value": true
+            },
+            {
+              "id": "voice-sent",
+              "name": "audioSent",
+              "type": "boolean",
+              "value": true
+            },
+            {
+              "id": "voice-msg-id",
+              "name": "messageId",
+              "type": "string",
+              "value": "={{ $json.messages?.[0]?.id || '' }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "99e6bf55-4919-4d19-a103-92553f8df606",
+      "name": "Return Voice Sent",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        1056,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "cachedResultName": "Gemini 4 Hydrogen",
+          "mode": "list",
+          "value": "models/gemini-4-hydrogen"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "={{ String($('Receive Voice Request').first().json.textBody || '').replace(/[\\u{1F300}-\\u{1FAFF}\\u{2600}-\\u{27BF}\\uFE0F]/gu, '').replace(/[*_`#•]/g, '').replace(/₹/g, 'rupees ').replace(/@/g, ' at ').replace(/\\r?\\n+/g, '. ').replace(/\\s+/g, ' ').trim().slice(0, 3500) }}"
+            }
+          ]
+        },
+        "builtInTools": {},
+        "options": {
+          "systemMessage": "Prepare the given WhatsApp family message for natural Indian text-to-speech playback. Rules: (1) If the input is Romanized Dakhini/Hindustani or Hinglish, convert it into natural Devanagari script (Hindi/Urdu-Hindustani) keeping names (अम्मी, बाबा, करिश्मा, आरीफ, रफीक), dates, and warmth intact, and writing English medical words phonetically. (2) If the input is ALREADY in Devanagari Hindi, Telugu script, Tenglish, or pure English, return it cleanly as-is (only removing emojis or markdown asterisks if any) — do NOT force pure English or Telugu script into Devanagari. (3) Return ONLY the spoken text.",
+          "maxOutputTokens": 1024,
+          "temperature": 0.1,
+          "thinkingBudget": 0
+        }
+      },
+      "id": "d48aeb07-d293-4081-84e8-65bd845108fb",
+      "name": "Transliterate to Devanagari",
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        336,
+        128
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "googlePalmApi": {
+          "id": "cred-saathi-gemini",
+          "name": "Saathi Gemini API"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "notes": "Converts Romanized Dakhini into Devanagari script so OpenAI TTS uses Indian/Hindi pronunciation while keeping chat text unchanged."
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Receive Voice Request": {
+      "main": [
+        [
+          {
+            "node": "Filter Non-Empty Voice Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Dakhini Speech": {
+      "main": [
+        [
+          {
+            "node": "Send WhatsApp Audio",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Voice Fallback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send WhatsApp Audio": {
+      "main": [
+        [
+          {
+            "node": "Return Voice Sent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Voice Fallback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Non-Empty Voice Request": {
+      "main": [
+        [
+          {
+            "node": "Transliterate to Devanagari",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Transliterate to Devanagari": {
+      "main": [
+        [
+          {
+            "node": "Generate Dakhini Speech",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true,
+    "timezone": "Asia/Kolkata"
+  },
+  "versionId": "d225789c-c5ef-421a-900f-5216ba6ae54e",
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp",
+    "instanceId": "9ce8c0b2adde88876cee8329b59435becd4fe201ca9bf1f397c3a0ec21e5ee7d"
+  },
+  "nodeGroups": [],
+  "id": "wf-saathi-voice",
+  "tags": [
+    {
+      "updatedAt": "2026-12-02T12:02:27.354Z",
+      "createdAt": "2026-12-02T12:02:27.354Z",
+      "id": "Ht0otfapGRTFWbay",
+      "name": "saathi"
+    },
+    {
+      "updatedAt": "2026-12-02T15:30:53.863Z",
+      "createdAt": "2026-12-02T15:30:53.863Z",
+      "id": "msALLOpxfcWORDpF",
+      "name": "subworkflow"
+    },
+    {
+      "updatedAt": "2026-12-02T15:32:42.578Z",
+      "createdAt": "2026-12-02T15:32:42.578Z",
+      "id": "DYl4jjKhJjE5jxWi",
+      "name": "whatsapp"
+    },
+    {
+      "updatedAt": "2026-12-02T15:32:42.647Z",
+      "createdAt": "2026-12-02T15:32:42.647Z",
+      "id": "CjY1KVpkF6EXgt5e",
+      "name": "step-5"
+    },
+    {
+      "updatedAt": "2026-12-03T14:21:49.393Z",
+      "createdAt": "2026-12-03T14:21:49.393Z",
+      "id": "wK97BSrkjEiWGq6h",
+      "name": "tts"
+    }
+  ]
+}

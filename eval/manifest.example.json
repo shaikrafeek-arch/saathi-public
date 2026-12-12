@@ -1,0 +1,49 @@
+{
+  "description": "Copy to eval/recordings/manifest.json (gitignored) and add ground-truth labels for your 5-10 real Dakhini recordings + 2-5 wedding cards.",
+  "reference_date_ist": "2026-11-29",
+  "cases": [
+    {
+      "id": "voice_01_cardiology_followup",
+      "file": "voice_01.ogg",
+      "modality": "audio",
+      "expected": {
+        "intent": "health",
+        "subject_person": "Abba",
+        "date_certainty": "needs_booking",
+        "date_iso": "2027-02-28",
+        "venue_contains": "Kadapa",
+        "doctor_or_host_contains": "Reddy"
+      }
+    },
+    {
+      "id": "card_01_nikah_walima",
+      "file": "wedding_card_01.jpg",
+      "modality": "image",
+      "expected": {
+        "intent": "event",
+        "min_events": 2,
+        "date_iso": "2026-12-20",
+        "rsvp_numbers_discarded": true
+      }
+    },
+    {
+      "id": "voice_02_doc_request_aadhaar",
+      "file": "voice_02.ogg",
+      "modality": "audio",
+      "expected": {
+        "intent": "doc_request",
+        "subject_person": "Abba",
+        "requested_doc_type": "masked_aadhaar"
+      }
+    },
+    {
+      "id": "voice_03_family_query_chote_bday",
+      "file": "voice_03.ogg",
+      "modality": "audio",
+      "expected": {
+        "intent": "family_query",
+        "subject_person": "Bilal"
+      }
+    }
+  ]
+}

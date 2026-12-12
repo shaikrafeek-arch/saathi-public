@@ -1,0 +1,569 @@
+{
+  "name": "Handle Saathi caregiver approval",
+  "nodes": [
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "commandText"
+            },
+            {
+              "name": "caregiverName"
+            },
+            {
+              "name": "caregiverPhone"
+            },
+            {
+              "name": "phoneNumberId"
+            }
+          ]
+        }
+      },
+      "id": "7abddbce-550d-4fcf-a9c0-2a224954d328",
+      "name": "Receive Approval Command",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        0,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "dt-saathi-events",
+          "cachedResultName": "saathi family events"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "status",
+              "keyValue": "needs_caregiver_verify"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "id": "c0ec0195-e127-4283-ad1f-362bdaef4ace",
+      "name": "Load Pending Medical Holds",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        272,
+        288
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const req = $('Receive Approval Command').first().json || {};\nconst cmd = String(req.commandText || '').trim();\nconst caregiverName = String(req.caregiverName || 'Caregiver').trim();\nconst caregiverPhone = String(req.caregiverPhone || '').replace(/[^0-9]/g, '');\nconst phoneNumberId = String(req.phoneNumberId || $env.META_PHONE_NUMBER_ID || '').trim();\n\n// Internal caregiver authorization verification — P4-SEC-2 strict fail-closed\nlet roster = [];\ntry {\n  roster = $('Load Caregiver Roster').all().map(i => i.json || {}).filter(m => m && m.phoneNumber);\n} catch (e) {\n  roster = [];\n}\n\nconst matchedMember = caregiverPhone\n  ? roster.find(m => String(m.phoneNumber || '').replace(/[^0-9]/g, '') === caregiverPhone)\n  : null;\n\nif (roster.length === 0 || !matchedMember || String(matchedMember.role || '').toLowerCase() !== 'caregiver') {\n  return [{\n    json: {\n      found: false,\n      authorized: false,\n      action: 'unauthorized',\n      replyToCaregiver: 'Sirf family caregivers (Zoya, Bilal, Imran) hi medical updates ko approve ya dismiss kar sakte hain.',\n      caregiverName,\n      caregiverPhone,\n      phoneNumberId,\n    }\n  }];\n}\n\nconst action = /^(reject|cancel)\\b/i.test(cmd) ? 'reject' : 'approve';\nconst idMatch = cmd.match(/(\\d+)/);\nconst requestedId = idMatch ? Number(idMatch[1]) : null;\n\nconst pendingRows = $('Load Pending Medical Holds')\n  .all()\n  .map(i => i.json || {})\n  .filter(r => r && r.eventKey && String(r.status || '') === 'needs_caregiver_verify');\n\n// Require explicit #ID when >1 pending hold exists (DIR-05 / SEC-7b)\nif (requestedId === null && pendingRows.length > 1) {\n  const listText = [...pendingRows]\n    .sort((a, b) => Number(b.id || 0) - Number(a.id || 0))\n    .slice(0, 6)\n    .map(r => '• #' + String(r.id || '') + ' — ' + String(r.subjectPerson || 'Parent') + ': ' + String(r.eventTitle || 'Medical update'))\n    .join('\\n');\n  return [{\n    json: {\n      found: false,\n      authorized: true,\n      action,\n      replyToCaregiver: 'Abhi ' + pendingRows.length + ' medical updates approval ke liye pending hain. Kripya specific event number ke saath reply karein (e.g. APPROVE <number> ya REJECT <number>):\\n' + listText,\n      caregiverName,\n      caregiverPhone,\n      phoneNumberId,\n    }\n  }];\n}\n\nlet targetRow = null;\nif (requestedId !== null) {\n  targetRow = pendingRows.find(r => Number(r.id) === requestedId) || null;\n} else if (pendingRows.length === 1) {\n  targetRow = pendingRows[0];\n}\n\nif (!targetRow) {\n  const msg = requestedId !== null\n    ? ('Event #' + requestedId + ' pending verify list mein nahi mila — shayad pehle hi approve ya cancel ho chuka hai.')\n    : 'Abhi koi medical follow-up verify hone ke liye pending nahi hai. Sab up-to-date hai!';\n  return [{\n    json: {\n      found: false,\n      authorized: true,\n      action,\n      replyToCaregiver: msg,\n      caregiverName,\n      caregiverPhone,\n      phoneNumberId,\n    }\n  }];\n}\n\nconst months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];\nconst formatIso = (iso) => {\n  const m = String(iso || '').trim().match(/^(\\d{4})-(\\d{2})-(\\d{2})$/);\n  if (!m) return '';\n  const mon = months[Number(m[2]) - 1] || m[2];\n  return String(Number(m[3])) + ' ' + mon + ' ' + m[1];\n};\n\nconst dateFmt = formatIso(targetRow.isoDate);\nconst rawSubj = String(targetRow.subjectPerson || '').trim().toLowerCase();\nconst patientCanonical = /(ammi|amma|fatima|fatima|fatima|w\\/o saleem)/i.test(rawSubj)\n  ? 'Ammi'\n  : (/(baba|abba|saleem)/i.test(rawSubj) ? 'Baba' : '');\nconst patientLabel = patientCanonical || String(targetRow.subjectPerson || 'Ammi & Baba').trim() || 'Ammi & Baba';\nconst parentTargetScope = patientCanonical ? ('member:' + patientCanonical) : 'parents';\n\nconst personPrefix = patientLabel ? (patientLabel + ': ') : '';\nconst titleWithPerson = personPrefix + String(targetRow.eventTitle || 'Medical follow-up');\nconst newStatus = action === 'reject' ? 'cancelled' : 'verified_shared';\n\nconst rawSummary = String(targetRow.visitSummary || '');\nconst recapMatch = rawSummary.match(/\\[PARENT_RECAP\\]:\\s*([\\s\\S]+)$/i);\nlet extractedRecap = recapMatch ? String(recapMatch[1] || '').trim() : '';\nif (extractedRecap && !/^💛/.test(extractedRecap)) {\n  extractedRecap = '💛 ' + extractedRecap;\n}\n\nconst canonicalCaregivers = ['Zoya', 'Bilal', 'Imran'];\nconst orderedCaregivers = [\n  caregiverName,\n  ...canonicalCaregivers.filter(n => n.toLowerCase() !== caregiverName.toLowerCase()),\n].filter((n, idx, arr) => n && arr.findIndex(x => x.toLowerCase() === n.toLowerCase()) === idx);\nconst caregiverListDk = orderedCaregivers.length > 1\n  ? orderedCaregivers.slice(0, -1).join(', ') + ' aur ' + orderedCaregivers[orderedCaregivers.length - 1]\n  : (orderedCaregivers[0] || 'Zoya, Bilal aur Imran');\n\nconst fallbackCalmRecap = '💛 ' + patientLabel + ', aapka ' + (dateFmt ? (dateFmt + ' ka ') : '') + 'medical report safe save ho gaya hai. ' + caregiverListDk + ' ne isse check kar liya hai aur agle doctor checkup mein baat kar lenge — bilkul fikar na karein.';\n\nconst replyToCaregiver = action === 'reject'\n  ? ('🗑️ Dismissed: Event #' + targetRow.id + ' (' + titleWithPerson + ') ko ' + caregiverName + ' ke kehne par cancel kar diya gaya hai — Ammi ya Baba ko share nahi kiya gaya.')\n  : ('✅ Approved & Sent! Event #' + targetRow.id + ' — calm recap sent to ' + patientLabel + '.');\n\nconst familyShareMessage = action === 'approve'\n  ? (extractedRecap || fallbackCalmRecap)\n  : '';\n\nreturn [{\n  json: {\n    found: true,\n    authorized: true,\n    action,\n    eventId: String(targetRow.id),\n    eventKey: String(targetRow.eventKey),\n    newStatus,\n    parentTargetScope,\n    replyToCaregiver,\n    familyShareMessage,\n    caregiverName,\n    caregiverPhone,\n    phoneNumberId,\n  }\n}];"
+      },
+      "id": "6c59e296-9991-4d6c-992d-d255f29b7d96",
+      "name": "Resolve Target Event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        496,
+        288
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "has-pending-check",
+              "leftValue": "={{ $json.found === true }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "rightValue": ""
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "74f098a0-3985-424f-8836-dc87d00e045c",
+      "name": "Has Pending Event?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        752,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "dt-saathi-events",
+          "cachedResultName": "saathi family events"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "eventKey",
+              "keyValue": "={{ $('Resolve Target Event').first().json.eventKey }}"
+            },
+            {
+              "keyName": "status",
+              "keyValue": "needs_caregiver_verify"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "status",
+              "displayName": "status",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": false
+            }
+          ],
+          "value": {
+            "status": "={{ $('Resolve Target Event').first().json.newStatus }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "0e8b6dc1-7d3f-448c-b766-d7c88f6fc76a",
+      "name": "Update Event Status",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1024,
+        192
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "should-share-check",
+              "leftValue": "={{ $('Check Update Claimed').first().json.claimed === true && $('Check Update Claimed').first().json.shouldShare === true }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "rightValue": ""
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a217bf3f-7836-4a6a-8835-a83bb1064df7",
+      "name": "Should Share With Family?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        1248,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "wf-saathi-notify",
+          "cachedResultName": "Notify Saathi family WhatsApp"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "notificationType",
+              "displayName": "notificationType",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "targetScope",
+              "displayName": "targetScope",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "excludePhone",
+              "displayName": "excludePhone",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "messageBody",
+              "displayName": "messageBody",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "phoneNumberId",
+              "displayName": "phoneNumberId",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": false
+            }
+          ],
+          "value": {
+            "notificationType": "medical_verified",
+            "targetScope": "={{ $('Resolve Target Event').first().json.parentTargetScope || 'parents' }}",
+            "excludePhone": "={{ $('Resolve Target Event').first().json.caregiverPhone }}",
+            "messageBody": "={{ $('Resolve Target Event').first().json.familyShareMessage }}",
+            "phoneNumberId": "={{ $('Resolve Target Event').first().json.phoneNumberId }}"
+          }
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "17480043-2ac6-47b2-b956-e896cb205cd4",
+      "name": "Share Verified Update",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        1504,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "approval-reply-out",
+              "name": "output",
+              "type": "string",
+              "value": "={{ $('Check Update Claimed').first().json.replyToCaregiver }}"
+            },
+            {
+              "id": "approval-reply-flag",
+              "name": "approved",
+              "type": "boolean",
+              "value": "={{ $('Check Update Claimed').first().json.claimed === true && $('Check Update Claimed').first().json.action === 'approve' }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "f251e1a3-c501-4e88-9dc7-d9ffcec0a606",
+      "name": "Return Approval Reply",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        1728,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "no-pending-out",
+              "name": "output",
+              "type": "string",
+              "value": "={{ $('Resolve Target Event').first().json.replyToCaregiver }}"
+            },
+            {
+              "id": "no-pending-approved",
+              "name": "approved",
+              "type": "boolean",
+              "value": false
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "5559018b-5a1a-4756-912b-2c02b9abc852",
+      "name": "Return No Pending Reply",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        1136,
+        272
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "dt-saathi-members",
+          "cachedResultName": "saathi family members"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "active",
+              "condition": "isTrue"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "id": "8b8c9d0e-4f1a-4b2c-9d3e-1f2a3b4c5d6e",
+      "name": "Load Caregiver Roster",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        136,
+        288
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "notes": "Verifies caregiver authorization internally before allowing APPROVE/REJECT mutations."
+    },
+    {
+      "parameters": {
+        "jsCode": "const resolved = $('Resolve Target Event').first().json || {};\nconst updatedRows = $input\n  .all()\n  .map(i => i.json || {})\n  .filter(r => r && (r.eventKey || r.id));\n\nconst claimed = updatedRows.length > 0;\nif (!claimed) {\n  return [{\n    json: {\n      ...resolved,\n      claimed: false,\n      shouldShare: false,\n      replyToCaregiver: 'Event #' + String(resolved.eventId || '') + ' pehle hi kisi caregiver ne approve ya dismiss kar diya hai (already approved/processed).',\n    }\n  }];\n}\n\nreturn [{\n  json: {\n    ...resolved,\n    claimed: true,\n    shouldShare: resolved.action === 'approve',\n  }\n}];"
+      },
+      "id": "9c0d1e2f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+      "name": "Check Update Claimed",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1136,
+        192
+      ],
+      "executeOnce": true,
+      "notes": "Ensures Update Event Status actually transitioned a needs_caregiver_verify row (>0 rows) before sending parent recap."
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Receive Approval Command": {
+      "main": [
+        [
+          {
+            "node": "Load Caregiver Roster",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Pending Medical Holds": {
+      "main": [
+        [
+          {
+            "node": "Resolve Target Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resolve Target Event": {
+      "main": [
+        [
+          {
+            "node": "Has Pending Event?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Pending Event?": {
+      "main": [
+        [
+          {
+            "node": "Update Event Status",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return No Pending Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Event Status": {
+      "main": [
+        [
+          {
+            "node": "Check Update Claimed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Should Share With Family?": {
+      "main": [
+        [
+          {
+            "node": "Share Verified Update",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Approval Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Share Verified Update": {
+      "main": [
+        [
+          {
+            "node": "Return Approval Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Caregiver Roster": {
+      "main": [
+        [
+          {
+            "node": "Load Pending Medical Holds",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Update Claimed": {
+      "main": [
+        [
+          {
+            "node": "Should Share With Family?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true,
+    "timezone": "Asia/Kolkata"
+  },
+  "versionId": "1820ca27-b763-425f-a037-75d11bb03052",
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp",
+    "instanceId": "9ce8c0b2adde88876cee8329b59435becd4fe201ca9bf1f397c3a0ec21e5ee7d"
+  },
+  "nodeGroups": [
+    {
+      "id": "3ac914ad-75a6-444f-aa76-e41ffaf6fa08",
+      "name": "Load & Resolve Hold",
+      "nodeIds": [
+        "c0ec0195-e127-4283-ad1f-362bdaef4ace",
+        "6c59e296-9991-4d6c-992d-d255f29b7d96"
+      ],
+      "description": "Fetches needs_caregiver_verify rows and resolves the target event ID or latest pending hold."
+    },
+    {
+      "id": "bf7e0562-a9c8-4f09-9e97-3aad65dc13c7",
+      "name": "Update Hold Status",
+      "nodeIds": [
+        "0e8b6dc1-7d3f-448c-b766-d7c88f6fc76a",
+        "a217bf3f-7836-4a6a-8835-a83bb1064df7"
+      ],
+      "description": "Updates saathi_events status to verified_shared or cancelled and branches for family sharing."
+    }
+  ],
+  "id": "wf-saathi-approve",
+  "tags": [
+    {
+      "updatedAt": "2026-12-02T12:02:27.354Z",
+      "createdAt": "2026-12-02T12:02:27.354Z",
+      "id": "Ht0otfapGRTFWbay",
+      "name": "saathi"
+    },
+    {
+      "updatedAt": "2026-12-02T12:47:07.812Z",
+      "createdAt": "2026-12-02T12:47:07.812Z",
+      "id": "d3obDRsmeEYU9sWa",
+      "name": "visitloop"
+    },
+    {
+      "updatedAt": "2026-12-02T15:30:53.863Z",
+      "createdAt": "2026-12-02T15:30:53.863Z",
+      "id": "msALLOpxfcWORDpF",
+      "name": "subworkflow"
+    },
+    {
+      "updatedAt": "2026-12-02T15:32:42.578Z",
+      "createdAt": "2026-12-02T15:32:42.578Z",
+      "id": "DYl4jjKhJjE5jxWi",
+      "name": "whatsapp"
+    },
+    {
+      "updatedAt": "2026-12-02T15:32:42.647Z",
+      "createdAt": "2026-12-02T15:32:42.647Z",
+      "id": "CjY1KVpkF6EXgt5e",
+      "name": "step-5"
+    }
+  ]
+}

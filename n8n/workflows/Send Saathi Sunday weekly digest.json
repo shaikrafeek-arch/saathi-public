@@ -1,0 +1,613 @@
+{
+  "name": "Send Saathi Sunday weekly digest",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "triggerAtHour": 16
+            }
+          ]
+        }
+      },
+      "id": "d0ab0f48-0b47-4240-8c5f-32eb9d4fda26",
+      "name": "Sunday Chai-Time Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        96
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "dt-saathi-events",
+          "cachedResultName": "saathi family events"
+        },
+        "returnAll": true
+      },
+      "id": "45f79ef7-0e0b-4122-9221-9e62c2139bd1",
+      "name": "Load Weekly Events",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        224,
+        96
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "dt-saathi-members",
+          "cachedResultName": "saathi family members"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "active",
+              "condition": "isTrue"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "id": "41a82941-2e34-4b3f-a451-79e22f486663",
+      "name": "Load Active Family",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        448,
+        96
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "jsCode": "let killSwitchActive = false;\ntry {\n  const ks = $('Check Supabase Kill Switch').first()?.json;\n  if (ks && ks.kill_switch_active === true) killSwitchActive = true;\n} catch (e) {}\nif (killSwitchActive) return [];\n\nconst months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];\nconst nowMs = Date.now();\nconst nowIstMs = nowMs + 330 * 60 * 1000;\nconst todayStr = new Date(nowIstMs).toISOString().slice(0, 10);\nconst todayMs = Date.parse(todayStr + 'T00:00:00Z');\nconst windowEndMs = todayMs + 14 * 86400000;\nconst MAX_HOLD_AGE_MS = 14 * 86400000;\nconst phoneNumberId = String($env.META_PHONE_NUMBER_ID || '').trim();\n\nconst smartTruncate = (text, maxLen) => {\n  const s = String(text || '').trim();\n  if (s.length <= maxLen) return s;\n  const ctaMatch = s.match(/(\\n\\n?[^\\n]*\\bAPPROVE\\b[^\\n]*)$/i);\n  const cta = ctaMatch ? ctaMatch[1] : '';\n  const budget = Math.max(40, maxLen - cta.length - 1);\n  let head = s.slice(0, budget);\n  const lastBreak = Math.max(head.lastIndexOf('\\n'), head.lastIndexOf(' '));\n  if (lastBreak > budget * 0.6) head = head.slice(0, lastBreak);\n  return (head.trimEnd() + '…' + cta).slice(0, maxLen);\n};\n\nconst cleanTpl = (s, maxLen, fallback) => {\n  const flat = String(s || '')\n    .replace(/\\*/g, '')\n    .replace(/\\r?\\n+/g, ' | ')\n    .replace(/\\t+/g, ' ')\n    .replace(/ {2,}/g, ' ')\n    .trim();\n  if (!flat) return fallback;\n  if (flat.length <= maxLen) return flat;\n  const ctaMatch = flat.match(/(\\|?\\s*[^|]*\\bAPPROVE\\b[^|]*)$/i);\n  const cta = ctaMatch ? ' ' + ctaMatch[1].trim() : '';\n  const budget = Math.max(30, maxLen - cta.length - 1);\n  let head = flat.slice(0, budget);\n  const lastSpace = head.lastIndexOf(' ');\n  if (lastSpace > budget * 0.6) head = head.slice(0, lastSpace);\n  return (head.trimEnd() + '…' + cta).trim().slice(0, maxLen) || fallback;\n};\n\nconst capFormatted = (arr, maxItems, formatter) => {\n  const lines = arr.slice(0, maxItems).map(formatter);\n  if (arr.length > maxItems) {\n    lines.push('• +' + (arr.length - maxItems) + ' more in Saathi');\n  }\n  return lines;\n};\n\nconst isPaused = (pauseVal) => {\n  const raw = String(pauseVal || '').trim();\n  if (!raw) return false;\n  if (/^\\d{4}-\\d{2}-\\d{2}$/.test(raw)) {\n    return raw >= todayStr;\n  }\n  const parsed = Date.parse(raw);\n  return !Number.isNaN(parsed) && parsed > nowMs;\n};\n\nconst getLocalHour = (tz) => {\n  try {\n    const hourStr = new Intl.DateTimeFormat('en-US', {\n      timeZone: tz,\n      hour: 'numeric',\n      hour12: false,\n    }).format(new Date(nowMs));\n    return Number(hourStr) % 24;\n  } catch {\n    return 12;\n  }\n};\n\nconst isInQuietHours = (member) => {\n  const tz = String(member.timezone || (String(member.location || '').toLowerCase() === 'tokyo' ? 'Asia/Tokyo' : 'Asia/Kolkata')).trim() || 'Asia/Kolkata';\n  const hour = getLocalHour(tz);\n  if (tz === 'Asia/Tokyo') return hour >= 23 || hour < 7;\n  if (member.role === 'parent') return hour >= 21 || hour < 7;\n  return hour >= 23 || hour < 7;\n};\n\nconst normalizeIstDate = (iso) => {\n  const s = String(iso || '').trim();\n  if (!s) return '';\n  if (/^\\d{4}-\\d{2}-\\d{2}$/.test(s)) return s;\n  const isoStr = /^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}/.test(s) ? s.replace(' ', 'T') + 'Z' : s;\n  const ms = Date.parse(isoStr);\n  if (Number.isNaN(ms)) return '';\n  return new Date(ms + 330 * 60 * 1000).toISOString().slice(0, 10);\n};\nconst parseIsoMs = (iso) => {\n  const s = normalizeIstDate(iso);\n  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(s)) return null;\n  const ms = Date.parse(s + 'T00:00:00Z');\n  return Number.isNaN(ms) ? null : ms;\n};\n\nconst formatIso = (iso) => {\n  const m = normalizeIstDate(iso).match(/^(\\d{4})-(\\d{2})-(\\d{2})$/);\n  if (!m) return 'unscheduled';\n  return String(Number(m[3])) + ' ' + (months[Number(m[2]) - 1] || m[2]) + ' ' + m[1];\n};\n\nconst events = $('Load Weekly Events')\n  .all()\n  .map(i => i.json || {})\n  .filter(e => e && e.eventKey && e.status !== 'cancelled' && e.status !== 'completed')\n  .map(e => ({ ...e, isoMs: parseIsoMs(e.isoDate) }))\n  .sort((a, b) => (a.isoMs ?? 9e15) - (b.isoMs ?? 9e15));\n\nconst upcomingConfirmed = events.filter(e =>\n  (e.status === 'active' || e.status === 'verified_shared') &&\n  e.isoMs !== null && e.isoMs >= todayMs && e.isoMs <= windowEndMs\n);\n\nconst needsBooking = events.filter(e =>\n  (e.dateCertainty === 'needs_booking' || e.dateCertainty === 'relative_window') &&\n  (e.isoMs === null || e.isoMs >= todayMs)\n);\n\nconst seenHoldKeys = new Set();\nconst pendingVerify = events.filter(e => {\n  if (e.status !== 'needs_caregiver_verify') return false;\n  const createdMs = Date.parse(String(e.createdAt || e.updatedAt || ''));\n  if (!Number.isNaN(createdMs) && nowMs - createdMs > MAX_HOLD_AGE_MS) return false;\n  if (e.isoMs !== null && e.isoMs < todayMs - MAX_HOLD_AGE_MS) return false;\n  const key = [String(e.subjectPerson || '').trim().toLowerCase(), String(e.eventTitle || '').trim().toLowerCase(), String(e.isoDate || '').trim()].join('__');\n  if (seenHoldKeys.has(key)) return false;\n  seenHoldKeys.add(key);\n  return true;\n});\n\nconst formatLine = (e, includeId) => {\n  const idTag = includeId && e.id ? ('#' + e.id + ' ') : '';\n  const person = e.subjectPerson ? (e.subjectPerson + ': ') : '';\n  const venue = e.venue ? (' @ ' + e.venue) : '';\n  return '• ' + idTag + person + String(e.eventTitle || '') + venue + ' (' + formatIso(e.isoDate) + ')';\n};\n\nconst members = $('Load Active Family')\n  .all()\n  .map(i => i.json || {})\n  .map(m => ({ ...m, cleanPhone: String(m.phoneNumber || '').replace(/[^0-9]/g, '') }))\n  .filter(m => m.cleanPhone && m.optedOut !== true && String(m.optedOut || '').toLowerCase() !== 'true' && !isPaused(m.pauseUntil) && !isInQuietHours(m))\n  .sort((a, b) => {\n    const roleA = a.role === 'caregiver' ? 0 : 1;\n    const roleB = b.role === 'caregiver' ? 0 : 1;\n    if (roleA !== roleB) return roleA - roleB;\n    return Number(a.alertPriority || 99) - Number(b.alertPriority || 99);\n  });\n\nif (!members.length) {\n  return [];\n}\n\nreturn members.map(m => {\n  const name = String(m.memberName || 'Family');\n  const isCaregiver = m.role === 'caregiver';\n  let digestText = '';\n  const summaryParts = [];\n\n  if (isCaregiver) {\n    const cgUpcomingLines = upcomingConfirmed.length\n      ? capFormatted(upcomingConfirmed, 8, e => formatLine(e, false))\n      : ['• Koi confirmed event nahi hai next 14 din mein.'];\n    const upcomingBlock = '📅 *Next 14 Days Confirmed:*\\n' + cgUpcomingLines.join('\\n');\n    summaryParts.push(upcomingBlock);\n    const parts = ['☕ *Sunday Chai-Time Digest* (' + formatIso(todayStr) + ') — Assalamu Alaikum ' + name + '!', '\\n' + upcomingBlock];\n    if (needsBooking.length) {\n      const bookingBlock = '🗓️ *Booking Follow-ups:*\\n' + capFormatted(needsBooking, 6, e => formatLine(e, true)).join('\\n');\n      parts.push('\\n' + bookingBlock);\n      summaryParts.push(bookingBlock);\n    }\n    if (pendingVerify.length) {\n      const holdBlock = '🩺 *Needs Caregiver Approval (' + pendingVerify.length + '):*\\n' + capFormatted(pendingVerify, 6, e => formatLine(e, true)).join('\\n') + '\\nReply APPROVE <number> to share with Ammi & Baba.';\n      parts.push('\\n' + holdBlock);\n      summaryParts.push(holdBlock);\n    }\n    digestText = smartTruncate(parts.join('\\n'), 4000);\n  } else {\n    // Exclude caregiver-only family_reminder items from parent Sunday Digest (DIR-15 / QA-11)\n    const parentUpcoming = upcomingConfirmed.filter(e => {\n      if (String(e.inputType || '') !== 'family_reminder') return true;\n      return String(e.subjectPerson || '').trim().toLowerCase() === name.toLowerCase();\n    });\n    const parts = ['☕ Assalamu Alaikum ' + name + '! *Sunday Chai-Time Update* (' + formatIso(todayStr) + '):'];\n    if (parentUpcoming.length) {\n      const parentBlock = '📅 *Aane wale 14 din ke programs:*\\n' + capFormatted(parentUpcoming, 8, e => formatLine(e, false)).join('\\n');\n      parts.push('\\n' + parentBlock);\n      summaryParts.push(parentBlock);\n    } else {\n      const quietMsg = 'Is hafte koi naya confirmed program nahi hai — sab aaram se hai.';\n      parts.push('\\n' + quietMsg);\n      summaryParts.push(quietMsg);\n    }\n    parts.push('\\n💛 Zoya, Bilal, aur Imran sab updates par saath hain.');\n    digestText = smartTruncate(parts.join('\\n'), 4000);\n  }\n\n  return {\n    json: {\n      recipientPhone: m.cleanPhone,\n      recipientName: name,\n      role: String(m.role || 'member'),\n      phoneNumberId,\n      digestText,\n      templateName: 'saathi_sunday_digest',\n      templateActive: true,\n      tplRecipient: cleanTpl(name, 60, 'Family'),\n      tplDate: cleanTpl(formatIso(todayStr), 60, 'This Week'),\n      tplSummary: cleanTpl(summaryParts.join(' | '), 750, 'All quiet for the next 14 days.'),\n    }\n  };\n});"
+      },
+      "id": "666f689a-f665-4c4d-a57d-ab188916eadb",
+      "name": "Build Sunday Digests",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        96
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "phoneNumberId": "={{ $json.phoneNumberId }}",
+        "recipientPhoneNumber": "={{ $json.recipientPhone }}",
+        "textBody": "={{ $json.digestText }}",
+        "additionalFields": {}
+      },
+      "id": "80867462-cf0d-45ff-91d9-8755895f8501",
+      "name": "Send Digest WhatsApp",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1.1,
+      "position": [
+        896,
+        96
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
+      "webhookId": "36b8a003-4b1e-46ff-b759-ab5a20f6600a",
+      "credentials": {
+        "whatsAppApi": {
+          "id": "cred-saathi-whatsapp",
+          "name": "Saathi WhatsApp API"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {},
+      "id": "92311234-1380-47a0-b03c-4fbffa1cef4c",
+      "name": "Log Digest Sent",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1120,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "digest-skip-name",
+              "name": "recipientName",
+              "type": "string",
+              "value": "={{ $('Build Sunday Digests').item.json.recipientName || 'Unknown' }}"
+            },
+            {
+              "id": "digest-skip-role",
+              "name": "role",
+              "type": "string",
+              "value": "={{ $('Build Sunday Digests').item.json.role || 'member' }}"
+            },
+            {
+              "id": "digest-skip-status",
+              "name": "status",
+              "type": "string",
+              "value": "skipped_outside_24h_or_unverified"
+            },
+            {
+              "id": "digest-skip-err",
+              "name": "error",
+              "type": "string",
+              "value": "={{ $json.error?.message || 'Meta 24h window or recipient not in Meta sandbox list' }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "752b111d-0348-4992-b2e8-b1858ec9ec7b",
+      "name": "Log Outside 24h Window",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        1120,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "parent-digest-check",
+              "leftValue": "={{ $('Build Sunday Digests').item.json.role === 'parent' }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              },
+              "rightValue": ""
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          }
+        },
+        "options": {}
+      },
+      "id": "ff04a1e6-5da4-400e-903b-70aa79694354",
+      "name": "Filter Parent Voice Targets",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.4,
+      "position": [
+        1120,
+        -160
+      ],
+      "notes": "Passes only delivered parent recipients to TTS audio follow-up."
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "cachedResultName": "Send Saathi WhatsApp voice audio",
+          "mode": "id",
+          "value": "wf-saathi-voice"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [],
+          "schema": [
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "recipientPhone",
+              "id": "recipientPhone",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "textBody",
+              "id": "textBody",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "phoneNumberId",
+              "id": "phoneNumberId",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "value": {
+            "phoneNumberId": "={{ $('Build Sunday Digests').item.json.phoneNumberId }}",
+            "recipientPhone": "={{ $('Build Sunday Digests').item.json.recipientPhone }}",
+            "textBody": "={{ $('Build Sunday Digests').item.json.digestText }}"
+          }
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "id": "2f3f6568-fc66-411e-9ff6-24aca9035171",
+      "name": "Send Parent Voice Audio",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        1344,
+        -160
+      ],
+      "onError": "continueRegularOutput",
+      "notes": "Follows up delivered Sunday Chai-Time digests with playable Dakhini TTS audio for parents."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "has-digest-check",
+              "leftValue": "={{ Boolean(String($json.recipientPhone || '').trim() && String($json.digestText || '').trim()) }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              },
+              "rightValue": ""
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          }
+        },
+        "options": {}
+      },
+      "id": "0dea2870-3f51-48b0-a242-0d0c3b955ef8",
+      "name": "Has Digest Targets?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        784,
+        96
+      ],
+      "notes": "P1-1 outbound guard ensuring non-empty recipientPhone and digestText before WhatsApp send."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "digest-template-active-check",
+              "leftValue": "={{ Boolean($('Build Sunday Digests').item.json.templateActive === true) }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              },
+              "rightValue": ""
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          }
+        },
+        "options": {}
+      },
+      "id": "c6ee6a87-117b-4c15-b8f7-34c18b90e316",
+      "name": "Check Digest Template Ready",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        1344,
+        192
+      ],
+      "notes": "P1-2: Gate >24h template fallback ON now that saathi_sunday_digest is active in Meta WhatsApp Manager."
+    },
+    {
+      "parameters": {
+        "phoneNumberId": "={{ $('Build Sunday Digests').item.json.phoneNumberId }}",
+        "recipientPhoneNumber": "={{ $('Build Sunday Digests').item.json.recipientPhone }}",
+        "template": "saathi_sunday_digest|en",
+        "components": {
+          "component": [
+            {
+              "bodyParameters": {
+                "parameter": [
+                  {
+                    "text": "={{ $('Build Sunday Digests').item.json.tplRecipient }}"
+                  },
+                  {
+                    "text": "={{ $('Build Sunday Digests').item.json.tplDate }}"
+                  },
+                  {
+                    "text": "={{ $('Build Sunday Digests').item.json.tplSummary }}"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "id": "94dbd400-3842-40d1-bcf4-0b14672593c6",
+      "name": "Send Digest Template",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1.1,
+      "position": [
+        1568,
+        192
+      ],
+      "webhookId": "0201ff19-f717-4991-bf64-e67df79b8beb",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "whatsAppApi": {
+          "id": "cred-saathi-whatsapp",
+          "name": "Saathi WhatsApp API"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "notes": "Active >24h Meta template fallback (saathi_sunday_digest|en, 3 params) for recipients outside the 24h window."
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.SAATHI_SUPABASE_URL || '').replace(/\\/+$/, '') + '/rest/v1/rpc/saathi_family_kill_switch_status' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "={{ $env.SAATHI_SUPABASE_SERVICE_KEY || '' }}"
+            },
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + ($env.SAATHI_SUPABASE_SERVICE_KEY || '') }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ p_family_id: $env.SAATHI_FAMILY_ID || '201fbf4e-f1c8-4088-af31-cda63884fdb3' }) }}",
+        "options": {
+          "timeout": 4000
+        }
+      },
+      "id": "84ac3b44-9c38-49ab-837c-5c52436e7ff1",
+      "name": "Check Supabase Kill Switch",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        120,
+        -24
+      ],
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Sunday Chai-Time Schedule": {
+      "main": [
+        [
+          {
+            "node": "Check Supabase Kill Switch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Weekly Events": {
+      "main": [
+        [
+          {
+            "node": "Load Active Family",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Active Family": {
+      "main": [
+        [
+          {
+            "node": "Build Sunday Digests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Digest WhatsApp": {
+      "main": [
+        [
+          {
+            "node": "Log Digest Sent",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Filter Parent Voice Targets",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Outside 24h Window",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Parent Voice Targets": {
+      "main": [
+        [
+          {
+            "node": "Send Parent Voice Audio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Sunday Digests": {
+      "main": [
+        [
+          {
+            "node": "Has Digest Targets?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Digest Targets?": {
+      "main": [
+        [
+          {
+            "node": "Send Digest WhatsApp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Outside 24h Window": {
+      "main": [
+        [
+          {
+            "node": "Check Digest Template Ready",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Digest Template Ready": {
+      "main": [
+        [
+          {
+            "node": "Send Digest Template",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Supabase Kill Switch": {
+      "main": [
+        [
+          {
+            "node": "Load Weekly Events",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true,
+    "timezone": "Asia/Kolkata"
+  },
+  "versionId": "5cd26320-c331-4a3a-bc1e-9f7cac1082d4",
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp",
+    "instanceId": "9ce8c0b2adde88876cee8329b59435becd4fe201ca9bf1f397c3a0ec21e5ee7d"
+  },
+  "nodeGroups": [
+    {
+      "id": "ee4c997f-f908-4510-9bd2-9ed4fcbdf338",
+      "name": "Parent Voice Audio",
+      "nodeIds": [
+        "ff04a1e6-5da4-400e-903b-70aa79694354",
+        "2f3f6568-fc66-411e-9ff6-24aca9035171"
+      ],
+      "description": "Follows up delivered Sunday digests with playable Dakhini TTS audio for parents."
+    },
+    {
+      "id": "91cb5bef-5db1-4787-9d8e-9fe3bb566c95",
+      "name": "Prepare Weekly Digests",
+      "nodeIds": [
+        "45f79ef7-0e0b-4122-9221-9e62c2139bd1",
+        "41a82941-2e34-4b3f-a451-79e22f486663",
+        "666f689a-f665-4c4d-a57d-ab188916eadb"
+      ],
+      "description": "Loads 14-day events & active Ring-1 family members and formats Chai-Time digests."
+    }
+  ],
+  "id": "wf-saathi-sunday",
+  "tags": [
+    {
+      "updatedAt": "2026-12-02T12:02:27.354Z",
+      "createdAt": "2026-12-02T12:02:27.354Z",
+      "id": "Ht0otfapGRTFWbay",
+      "name": "saathi"
+    },
+    {
+      "updatedAt": "2026-12-02T15:32:42.578Z",
+      "createdAt": "2026-12-02T15:32:42.578Z",
+      "id": "DYl4jjKhJjE5jxWi",
+      "name": "whatsapp"
+    },
+    {
+      "updatedAt": "2026-12-02T15:32:42.647Z",
+      "createdAt": "2026-12-02T15:32:42.647Z",
+      "id": "CjY1KVpkF6EXgt5e",
+      "name": "step-5"
+    },
+    {
+      "updatedAt": "2026-12-03T14:09:36.067Z",
+      "createdAt": "2026-12-03T14:09:36.067Z",
+      "id": "LXuq7dCPi4eiZzMp",
+      "name": "digest"
+    },
+    {
+      "updatedAt": "2026-12-03T14:09:36.110Z",
+      "createdAt": "2026-12-03T14:09:36.110Z",
+      "id": "q3pUbwajv8dixNaR",
+      "name": "schedule"
+    }
+  ]
+}

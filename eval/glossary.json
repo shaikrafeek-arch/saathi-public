@@ -1,0 +1,35 @@
+{
+  "family_context": {
+    "home_town": "Demo City, Andhra Pradesh (IST, UTC+05:30)",
+    "nearby_medical_hub": "Kadapa (~55 km from Demo City)",
+    "members": [
+      { "canonical": "Abba", "role": "Father (Co-Primary User)", "location": "Demo City, IST", "aliases": ["abba", "abbu", "dad", "papa"] },
+      { "canonical": "Amma", "role": "Mother (Co-Primary User)", "location": "Demo City, IST", "aliases": ["amma", "ammi", "mom", "mummy"] },
+      { "canonical": "Zoya", "role": "Daughter / Local Co-Admin", "location": "Demo City, IST", "aliases": ["zoya", "beti"] },
+      { "canonical": "Rafeek", "role": "Son / Primary Admin", "location": "Tokyo, JST", "aliases": ["rafeek", "imran", "bade"] },
+      { "canonical": "Bilal", "role": "Brother / Care Circle", "location": "Bangalore, IST", "aliases": ["bilal", "arif", "chote", "chota"] }
+    ]
+  },
+  "phonetic_hints": {
+    "places": ["Demo City", "Kadapa", "Cuddapah", "Kurnool", "Hyderabad", "Bangalore", "Bengaluru", "Tokyo"],
+    "doctors_and_clinics": ["Dr. Reddy", "Cardiologist", "OP Card", "Lab Report"],
+    "cultural_terms": ["Nikah", "Walima", "Muhurtham", "Reception", "Ramzan", "Eid", "Shab-e-Barat", "Ugadi", "Sankranti"]
+  },
+  "urgent_idioms_code_enforced": [
+    "dil ghabra raha hai",
+    "dil ghabra",
+    "chakkar",
+    "saans phool rahi hai",
+    "saans phool",
+    "saans nahi",
+    "gunde noppi",
+    "padipoyanu",
+    "gir gaya",
+    "gir gayi",
+    "behosh",
+    "chest pain",
+    "can't breathe",
+    "unconscious",
+    "bleeding"
+  ]
+}

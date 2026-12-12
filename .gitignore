@@ -1,0 +1,28 @@
+# Dependencies
+node_modules/
+.next/
+out/
+dist/
+.vercel/
+*.tsbuildinfo
+
+# Environment & Secrets (NEVER commit API keys or tokens)
+.env*
+!.env.example
+
+# Family Privacy & Vault Guardrail (NEVER commit real voice notes, clinic slips, or ID PDFs!)
+eval/recordings/*
+!eval/recordings/.gitkeep
+eval/output/*
+!eval/output/.gitkeep
+/vault/
+*.pdf
+*.ogg
+*.opus
+*.mp3
+*.wav
+*.m4a
+
+# OS / Editor
+.DS_Store
+*.log

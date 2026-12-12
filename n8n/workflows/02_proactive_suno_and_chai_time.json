@@ -1,0 +1,149 @@
+{
+  "name": "Saathi Stage-1 — Proactive [Suno] Reminders, Sunday Chai-Time & Supabase Keep-Alive",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "weeks", "triggerAtDay": [0], "triggerAtHour": 9, "triggerAtMinute": 0 }]
+        }
+      },
+      "id": "sunday-chai-time-trigger",
+      "name": "Sunday 09:00 IST Chai-Time",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [220, 180]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "days", "triggerAtHour": 8, "triggerAtMinute": 30 }]
+        }
+      },
+      "id": "daily-reminders-and-ping",
+      "name": "Daily 08:30 IST Reminders + Ping",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [220, 420]
+    },
+    {
+      "parameters": {
+        "jsCode": "const now = new Date();\n// Convert UTC to IST (UTC+5:30)\nconst istMs = now.getTime() + 330 * 60 * 1000;\nconst ist = new Date(istMs);\nconst hourIst = ist.getUTCHours();\nconst quietHoursBlocked = hourIst >= 21 || hourIst < 7;\nconst dateIst = ist.toISOString().slice(0, 10);\nreturn [{ json: { quiet_hours_blocked: quietHoursBlocked, date_ist: dateIst, hour_ist: hourIst } }];"
+      },
+      "id": "quiet-hours-guard",
+      "name": "Enforce Quiet Hours (21:00-07:00 IST)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [480, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            { "value1": "={{ $json.quiet_hours_blocked }}", "value2": false }
+          ]
+        }
+      },
+      "id": "if-not-quiet-hours",
+      "name": "Within Allowed Hours?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [720, 300]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.SUPABASE_URL }}/rest/v1/family_members?select=id,canonical_name,phone_e164,opted_out,pause_until,families!inner(kill_switch_active)&role=eq.parent&opted_out=eq.false",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "apikey", "value": "={{ $env.SUPABASE_SERVICE_ROLE_KEY }}" },
+            { "name": "Authorization", "value": "=Bearer {{ $env.SUPABASE_SERVICE_ROLE_KEY }}" }
+          ]
+        }
+      },
+      "id": "fetch-active-parents-and-ping",
+      "name": "Fetch Active Parents (Opt-Out + Kill Switch + Ping)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [980, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const dateIst = $('Enforce Quiet Hours (21:00-07:00 IST)').item.json.date_ist;\nconst nowIso = new Date().toISOString();\nconst out = [];\nfor (const item of $input.all()) {\n  const m = item.json;\n  if (!m.id || m.opted_out || m.families?.kill_switch_active) continue;\n  if (m.pause_until && m.pause_until > nowIso) continue;\n  out.push({\n    json: {\n      member_id: m.id,\n      canonical_name: m.canonical_name,\n      phone_e164: m.phone_e164,\n      job_id: `chai_time_${m.id}_${dateIst}`,\n      template_name: $env.META_TEMPLATE_CHAI_TIME || 'saathi_chai_time_suno'\n    }\n  });\n}\nreturn out;"
+      },
+      "id": "build-idempotent-jobs",
+      "name": "Filter Paused & Build job_id",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1240, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.SUPABASE_URL }}/rest/v1/sent_log?on_conflict=job_id",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "apikey", "value": "={{ $env.SUPABASE_SERVICE_ROLE_KEY }}" },
+            { "name": "Authorization", "value": "=Bearer {{ $env.SUPABASE_SERVICE_ROLE_KEY }}" },
+            { "name": "Prefer", "value": "resolution=ignore-duplicates,return=representation" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"family_id\": \"{{ $env.SAATHI_FAMILY_ID }}\",\n  \"recipient_member_id\": \"{{ $json.member_id }}\",\n  \"job_id\": \"{{ $json.job_id }}\",\n  \"channel\": \"whatsapp\",\n  \"template_name\": \"{{ $json.template_name }}\"\n}"
+      },
+      "id": "dedupe-sent-log",
+      "name": "Record job_id in sent_log (Idempotency)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1480, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/v22.0/{{ $env.META_PHONE_NUMBER_ID }}/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "=Bearer {{ $env.META_WHATSAPP_TOKEN }}" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{ $('Filter Paused & Build job_id').item.json.phone_e164 }}\",\n  \"type\": \"template\",\n  \"template\": {\n    \"name\": \"{{ $('Filter Paused & Build job_id').item.json.template_name }}\",\n    \"language\": { \"code\": \"en\" }\n  }\n}"
+      },
+      "id": "send-suno-utility-template",
+      "name": "Send Meta [Suno] Utility Template",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1740, 300]
+    }
+  ],
+  "connections": {
+    "Sunday 09:00 IST Chai-Time": {
+      "main": [[{ "node": "Enforce Quiet Hours (21:00-07:00 IST)", "type": "main", "index": 0 }]]
+    },
+    "Daily 08:30 IST Reminders + Ping": {
+      "main": [[{ "node": "Enforce Quiet Hours (21:00-07:00 IST)", "type": "main", "index": 0 }]]
+    },
+    "Enforce Quiet Hours (21:00-07:00 IST)": {
+      "main": [[{ "node": "Within Allowed Hours?", "type": "main", "index": 0 }]]
+    },
+    "Within Allowed Hours?": {
+      "main": [[{ "node": "Fetch Active Parents (Opt-Out + Kill Switch + Ping)", "type": "main", "index": 0 }]]
+    },
+    "Fetch Active Parents (Opt-Out + Kill Switch + Ping)": {
+      "main": [[{ "node": "Filter Paused & Build job_id", "type": "main", "index": 0 }]]
+    },
+    "Filter Paused & Build job_id": {
+      "main": [[{ "node": "Record job_id in sent_log (Idempotency)", "type": "main", "index": 0 }]]
+    },
+    "Record job_id in sent_log (Idempotency)": {
+      "main": [[{ "node": "Send Meta [Suno] Utility Template", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": { "timezone": "Asia/Kolkata" }
+}

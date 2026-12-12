@@ -1,0 +1,1426 @@
+{
+  "name": "Receive Saathi WhatsApp message",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": [
+          "messages"
+        ],
+        "options": {
+          "messageStatusUpdates": []
+        }
+      },
+      "id": "98362449-9ff8-44b3-9f91-a33bd93e9bc6",
+      "name": "Receive WhatsApp Message",
+      "type": "n8n-nodes-base.whatsAppTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        512
+      ],
+      "webhookId": "00000000-0000-4000-8000-000000000001",
+      "credentials": {
+        "whatsAppTriggerApi": {
+          "id": "cred-saathi-wa-oauth",
+          "name": "WhatsApp OAuth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "has-user-message",
+              "leftValue": "={{ Array.isArray($('Receive WhatsApp Message').first().json.messages) && $('Receive WhatsApp Message').first().json.messages.length > 0 }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "rightValue": ""
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "b21e89a2-0823-4c11-8d39-88262974a091",
+      "name": "Filter User Messages",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.4,
+      "position": [
+        272,
+        640
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "id": "wa-approval-check",
+                    "leftValue": "={{ $('Lookup Family Member').item.json.role === 'caregiver' && String((($('Expand Inbound Messages').item?.json?.currentMessage) || $('Receive WhatsApp Message').first().json.messages?.[0])?.type || '') === 'text' && /^(approve|verify|share|confirm|reject|cancel)(\\s+#?\\d+)?$/i.test(String((($('Expand Inbound Messages').item?.json?.currentMessage) || $('Receive WhatsApp Message').first().json.messages?.[0])?.text?.body || '').trim()) }}",
+                    "operator": {
+                      "operation": "true",
+                      "singleValue": true,
+                      "type": "boolean"
+                    },
+                    "rightValue": ""
+                  }
+                ],
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                }
+              },
+              "renameOutput": true,
+              "outputKey": "caregiver_approval"
+            },
+            {
+              "conditions": {
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "id": "wa-media-check",
+                    "leftValue": "={{ ['image', 'audio', 'document'].includes(String((($('Expand Inbound Messages').item?.json?.currentMessage) || $('Receive WhatsApp Message').first().json.messages?.[0])?.type || '')) }}",
+                    "operator": {
+                      "operation": "true",
+                      "singleValue": true,
+                      "type": "boolean"
+                    },
+                    "rightValue": ""
+                  }
+                ],
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                }
+              },
+              "renameOutput": true,
+              "outputKey": "media"
+            },
+            {
+              "conditions": {
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "id": "wa-text-check",
+                    "leftValue": "={{ String((($('Expand Inbound Messages').item?.json?.currentMessage) || $('Receive WhatsApp Message').first().json.messages?.[0])?.type || '') === 'text' }}",
+                    "operator": {
+                      "operation": "true",
+                      "singleValue": true,
+                      "type": "boolean"
+                    },
+                    "rightValue": ""
+                  }
+                ],
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                }
+              },
+              "renameOutput": true,
+              "outputKey": "text"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "unsupported"
+        }
+      },
+      "id": "d20b94a5-50d3-4f5e-b8db-0b0302b9d120",
+      "name": "Route WhatsApp Message Type",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        496,
+        624
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "media",
+        "operation": "mediaUrlGet",
+        "mediaGetId": "={{ (() => { const m = (($('Expand Inbound Messages').item?.json?.currentMessage) || $('Receive WhatsApp Message').first().json.messages?.[0]); return m?.image?.id || m?.audio?.id || m?.document?.id || ''; })() }}"
+      },
+      "id": "f896275e-2851-4c1f-b903-7991cc51f2be",
+      "name": "Get WhatsApp Media URL",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1.1,
+      "position": [
+        752,
+        192
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "webhookId": "5debf6c4-919a-4e1d-be3f-9a8010b940bf",
+      "credentials": {
+        "whatsAppApi": {
+          "id": "cred-saathi-whatsapp",
+          "name": "Saathi WhatsApp API"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "url": "={{ $('Get WhatsApp Media URL').item.json.url }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "whatsAppApi",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "data0"
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "id": "f91934f0-5376-450d-b23d-b09d306eb1ae",
+      "name": "Download WhatsApp Media",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        976,
+        128
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "whatsAppApi": {
+          "id": "cred-saathi-whatsapp",
+          "name": "Saathi WhatsApp API"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const fnv32 = (str, seed) => {\n  let h = seed >>> 0;\n  for (let k = 0; k < str.length; k += 1) {\n    h ^= str.charCodeAt(k);\n    h = Math.imul(h, 0x01000193) >>> 0;\n  }\n  return h.toString(16).padStart(8, '0');\n};\nconst fingerprint = (str) => fnv32(str, 0x811c9dc5) + fnv32('s1|' + str, 0x9e3779b1) + fnv32('s2|' + str, 0x85ebca6b);\n\nconst inputs = $input.all();\nlet expandedList = [];\ntry { expandedList = $('Expand Inbound Messages').all().map(i => i.json || {}); } catch (e) {}\nlet fallbackTrigger = {};\ntry { fallbackTrigger = $('Receive WhatsApp Message').first()?.json || {}; } catch (e) {}\nlet memberList = [];\ntry { memberList = $('Lookup Family Member').all().map(i => i.json || {}); } catch (e) {}\n\nconst out = [];\n\nfor (let i = 0; i < inputs.length; i += 1) {\n  const incoming = inputs[i] || {};\n  const triggerJson = expandedList[i] || expandedList[0] || incoming.json || fallbackTrigger || {};\n  const member = memberList[i] || memberList[0] || {};\n  const msg = triggerJson.currentMessage || (Array.isArray(triggerJson.messages) ? (triggerJson.messages[0] || {}) : {});\n  const contact = Array.isArray(triggerJson.contacts) ? (triggerJson.contacts[0] || {}) : {};\n  const msgType = String(msg.type || 'text');\n\n  const chatInput = msgType === 'text'\n    ? String(msg.text?.body || '').trim()\n    : String(msg.image?.caption || msg.document?.caption || '').trim();\n\n  const rawPhone = String(msg.from || '').replace(/[^0-9]/g, '');\n  const speakerName = String(member.memberName || contact.profile?.name || 'Family Member').trim();\n  const phoneNumberId = String(triggerJson.phoneNumberId || triggerJson.metadata?.phone_number_id || $env.META_PHONE_NUMBER_ID || '').trim();\n\n  const hasBinary = Boolean(incoming && incoming.binary && incoming.binary.data0);\n  const mediaSeed = hasBinary\n    ? String(incoming.binary.data0.data || '').slice(0, 4096) + '|' + String(incoming.binary.data0.fileSize || '')\n    : String(msg.image?.sha256 || msg.document?.sha256 || msg.audio?.sha256 || msg.image?.id || msg.document?.id || '');\n\n  const contentFingerprint = fingerprint([rawPhone, msgType, chatInput.toLowerCase(), mediaSeed].join('|'));\n\n  const baseJson = {\n    chatInput,\n    sourceChannel: 'whatsapp',\n    messageType: msgType,\n    senderPhone: rawPhone,\n    senderName: speakerName,\n    senderRole: String(member.role || 'member'),\n    senderLocation: String(member.location || ''),\n    phoneNumberId,\n    whatsappMessageId: String(msg.id || ''),\n    contentFingerprint,\n  };\n\n  if (hasBinary) {\n    const bin = { ...incoming.binary.data0 };\n    const rawMime = String(\n      bin.mimeType || msg.audio?.mime_type || msg.image?.mime_type || msg.document?.mime_type || ''\n    );\n    bin.mimeType = rawMime.split(';')[0].trim() || 'application/octet-stream';\n    const ext = bin.mimeType.includes('/') ? bin.mimeType.split('/')[1] : 'bin';\n    bin.fileName = String(msg.document?.filename || bin.fileName || ('whatsapp_' + msgType + '.' + ext));\n    out.push({ json: baseJson, binary: { data0: bin }, pairedItem: { item: i } });\n  } else {\n    out.push({ json: baseJson, pairedItem: { item: i } });\n  }\n}\n\nreturn out;",
+        "mode": "runOnceForAllItems"
+      },
+      "id": "875807d2-b7a8-429d-9999-ac3f8dc19425",
+      "name": "Prepare Saathi Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1248,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "phoneNumberId": "={{ String($('Receive WhatsApp Message').first().json.metadata?.phone_number_id || $env.META_PHONE_NUMBER_ID || '') }}",
+        "recipientPhoneNumber": "={{ (($('Expand Inbound Messages').item?.json?.currentMessage) || $('Receive WhatsApp Message').first().json.messages?.[0])?.from || '' }}",
+        "textBody": "={{ (() => { let m = {}; try { m = $('Lookup Family Member').item.json || {}; } catch (e) {} const isEn = String(m.preferredLanguage || '').toLowerCase() === 'english' || ['imran', 'bilal'].includes(String(m.memberName || '').trim().toLowerCase()); return isEn ? 'Sorry, Saathi hit a brief hiccup processing that message. Please send it again in a moment, or check directly with the family.' : 'Zara sa ruk kar phir se bhej dein — abhi message process nahi ho paaya. Agar zaroori ho toh Zoya, Bilal, ya Imran se seedha baat kar lein.'; })() }}",
+        "additionalFields": {}
+      },
+      "id": "019c3588-8de7-41bd-a9dc-259f1aadcb46",
+      "name": "Send WhatsApp Error Fallback",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1.1,
+      "position": [
+        1728,
+        272
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "webhookId": "5d11614f-a857-4f69-85ed-85f11f9f5025",
+      "credentials": {
+        "whatsAppApi": {
+          "id": "cred-saathi-whatsapp",
+          "name": "Saathi WhatsApp API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "phoneNumberId": "={{ String($('Receive WhatsApp Message').first().json.metadata?.phone_number_id || $env.META_PHONE_NUMBER_ID || '') }}",
+        "recipientPhoneNumber": "={{ (($('Expand Inbound Messages').item?.json?.currentMessage) || $('Receive WhatsApp Message').first().json.messages?.[0])?.from || '' }}",
+        "textBody": "={{ (() => { let m = {}; try { m = $('Lookup Family Member').item.json || {}; } catch (e) {} const isEn = String(m.preferredLanguage || '').toLowerCase() === 'english' || ['imran', 'bilal'].includes(String(m.memberName || '').trim().toLowerCase()); return isEn ? 'Saathi currently understands text messages, voice notes, photos (cards or clinic slips), and PDF documents. Please share one of those!' : 'Ji, abhi Saathi text messages, voice notes, photos (wedding cards ya clinic slips), aur PDF documents samajhta hai. Zara photo, PDF, ya voice note bhej dein!'; })() }}",
+        "additionalFields": {}
+      },
+      "id": "9e4563ca-c443-4b4d-b823-23c1cda430de",
+      "name": "Send Unsupported Type Reply",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1.1,
+      "position": [
+        752,
+        608
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "webhookId": "97953e31-62c5-458c-9554-773cf6f5eb8f",
+      "credentials": {
+        "whatsAppApi": {
+          "id": "cred-saathi-whatsapp",
+          "name": "Saathi WhatsApp API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "wf-saathi-process",
+          "cachedResultName": "Process Saathi family message"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        },
+        "mode": "each"
+      },
+      "id": "ab4f0e7e-91bb-4a6f-9515-f5c13b4f5418",
+      "name": "Run Saathi Brain",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        1472,
+        176
+      ],
+      "retryOnFail": false,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "phoneNumberId": "={{ String($('Receive WhatsApp Message').first().json.metadata?.phone_number_id || $env.META_PHONE_NUMBER_ID || '') }}",
+        "recipientPhoneNumber": "={{ (($('Expand Inbound Messages').item?.json?.currentMessage) || $('Receive WhatsApp Message').first().json.messages?.[0])?.from || '' }}",
+        "textBody": "={{ (() => { const b = $('Run Saathi Brain').item.json || {}; const m = $('Lookup Family Member').item.json || {}; const base = String(b.output || 'Ji, message mil gaya — zara phir se bhej dein.').replace(/\\r\\n/g, '\\n').replace(/\\n+---\\n+\\[Saathi Step-4[^\\]]*\\][\\s\\S]*$/i, '').replace(/\\n+\\[(?:Safety Gate Fired[^\\]]*|Saathi [^\\]]*)\\][\\s\\S]*$/i, '').trim(); const evId = String(b.saved_event_id || '').trim(); if (b.route === 'medical_followup_hold' && m.role === 'caregiver' && evId && !/\\bAPPROVE\\b/i.test(base)) { return (base + '\\n\\nReply APPROVE ' + evId + ' (or REJECT ' + evId + ') to share with Ammi & Baba.').slice(0, 4000); } return base.slice(0, 4000); })() }}",
+        "additionalFields": {}
+      },
+      "id": "6cd08881-25ff-4aae-b9fb-729d5fa12b47",
+      "name": "Send WhatsApp Reply",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1.1,
+      "position": [
+        1728,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "webhookId": "b9a3ef8d-e5be-4e04-bdc5-3cde8e022497",
+      "credentials": {
+        "whatsAppApi": {
+          "id": "cred-saathi-whatsapp",
+          "name": "Saathi WhatsApp API"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "cachedResultName": "saathi family members",
+          "mode": "list",
+          "value": "dt-saathi-members"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "phoneNumber",
+              "keyValue": "={{ String($('Expand Inbound Messages').item.json.currentFrom || (($('Expand Inbound Messages').item?.json?.currentMessage) || $('Receive WhatsApp Message').first().json.messages?.[0])?.from || '').replace(/[^0-9]/g, '') }}"
+            },
+            {
+              "keyName": "active",
+              "condition": "isTrue"
+            }
+          ]
+        },
+        "limit": 1
+      },
+      "id": "cea5e802-c31e-4ea9-85f7-e587a36f11fd",
+      "name": "Lookup Family Member",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        384,
+        640
+      ],
+      "notes": "Ring-1 WhatsApp allowlist gate: matches sanitized E.164 phoneNumber + active=true in saathi_family_members. Returns 0 items for strangers (silently stops before media download or LLM)."
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "cachedResultName": "Handle Saathi caregiver approval",
+          "mode": "id",
+          "value": "wf-saathi-approve"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [],
+          "schema": [
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "commandText",
+              "id": "commandText",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "caregiverName",
+              "id": "caregiverName",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "caregiverPhone",
+              "id": "caregiverPhone",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "phoneNumberId",
+              "id": "phoneNumberId",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "value": {
+            "caregiverName": "={{ String($('Lookup Family Member').item.json.memberName || 'Caregiver') }}",
+            "caregiverPhone": "={{ String((($('Expand Inbound Messages').item?.json?.currentMessage) || $('Receive WhatsApp Message').first().json.messages?.[0])?.from || '').replace(/[^0-9]/g, '') }}",
+            "commandText": "={{ String((($('Expand Inbound Messages').item?.json?.currentMessage) || $('Receive WhatsApp Message').first().json.messages?.[0])?.text?.body || '').trim() }}",
+            "phoneNumberId": "={{ String($('Receive WhatsApp Message').first().json.metadata?.phone_number_id || $env.META_PHONE_NUMBER_ID || '') }}"
+          }
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        },
+        "mode": "each"
+      },
+      "id": "f78ff44c-3f6c-4672-8217-be25c4ee6897",
+      "name": "Handle Caregiver Approval",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        752,
+        800
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
+      "onError": "continueErrorOutput",
+      "notes": "Routes caregiver APPROVE/VERIFY/REJECT WhatsApp replies to Handle Saathi caregiver approval (0-LLM deterministic workflow)."
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "phoneNumberId": "={{ $('Receive WhatsApp Message').first().json.metadata?.phone_number_id || '' }}",
+        "recipientPhoneNumber": "={{ (($('Expand Inbound Messages').item?.json?.currentMessage) || $('Receive WhatsApp Message').first().json.messages?.[0])?.from || '' }}",
+        "textBody": "={{ String($('Handle Caregiver Approval').item.json.output || 'Update process ho gaya hai.').slice(0, 4000) }}",
+        "additionalFields": {}
+      },
+      "id": "fd7bfe8a-d00b-4a6d-9bb5-ea6f7761774d",
+      "name": "Send Approval Reply",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1.1,
+      "position": [
+        1040,
+        800
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "webhookId": "92d12546-19f5-439b-8538-1e3fd87e1b39",
+      "credentials": {
+        "whatsAppApi": {
+          "id": "cred-saathi-whatsapp",
+          "name": "Saathi WhatsApp API"
+        }
+      },
+      "notes": "Sends immediate confirmation reply to the caregiver who approved or dismissed a held medical follow-up."
+    },
+    {
+      "parameters": {
+        "jsCode": "const brains = $('Run Saathi Brain').all().map(i => i.json || {});\nlet members = [];\ntry { members = $('Lookup Family Member').all().map(i => i.json || {}); } catch (e) {}\nlet expandedItems = [];\ntry { expandedItems = $('Expand Inbound Messages').all().map(i => i.json || {}); } catch (e) {}\nlet fallbackTrigger = {};\ntry { fallbackTrigger = $('Receive WhatsApp Message').first()?.json || {}; } catch (e) {}\n\nconst months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];\nconst formatIso = (iso) => {\n  const m = String(iso || '').trim().match(/^(\\d{4})-(\\d{2})-(\\d{2})$/);\n  if (!m) return String(iso || '').trim();\n  const mon = months[Number(m[2]) - 1] || m[2];\n  return String(Number(m[3])) + ' ' + mon + ' ' + m[1];\n};\n\nconst stripLeadingCardHeader = (card) => {\n  const lines = String(card || '').trim().split('\\n');\n  if (lines.length > 1 && /^[🩺💊]/.test(lines[0].trim())) {\n    return lines.slice(1).join('\\n').trim();\n  }\n  return String(card || '').trim();\n};\n\nconst smartTruncate = (text, maxLen) => {\n  const s = String(text || '').trim();\n  if (s.length <= maxLen) return s;\n  const ctaMatch = s.match(/(\\n\\n[^\\n]*\\bAPPROVE\\b[^\\n]*)$/i);\n  const cta = ctaMatch ? ctaMatch[1] : '';\n  const budget = Math.max(40, maxLen - cta.length - 1);\n  let head = s.slice(0, budget);\n  const lastBreak = Math.max(head.lastIndexOf('\\n'), head.lastIndexOf(' '));\n  if (lastBreak > budget * 0.6) head = head.slice(0, lastBreak);\n  return (head.trimEnd() + '…' + cta).slice(0, maxLen);\n};\n\nconst allOut = [];\n\nfor (let idx = 0; idx < brains.length; idx += 1) {\n  const brain = brains[idx] || {};\n  if (brain.duplicate_suppressed === true) continue;\n\n  const member = members[idx] || members[0] || {};\n  const triggerJson = expandedItems[idx] || expandedItems[0] || fallbackTrigger || {};\n  const msg = triggerJson.currentMessage || (Array.isArray(triggerJson.messages) ? (triggerJson.messages[idx] || triggerJson.messages[0] || {}) : {});\n\n  const senderName = String(member.memberName || 'Family Member').trim();\n  const senderPhone = String(triggerJson.currentFrom || msg.from || '').replace(/[^0-9]/g, '');\n  const phoneNumberId = String(triggerJson.phoneNumberId || triggerJson.metadata?.phone_number_id || $env.META_PHONE_NUMBER_ID || '').trim();\n  const route = String(brain.route || '').trim();\n  const conflicts = String(brain.nearby_conflicts || '').trim();\n  const conflictBullets = conflicts\n    ? conflicts.split('\\n').map(s => s.trim()).filter(Boolean).slice(0, 2).map(s => '  • ' + s).join('\\n')\n    : '';\n\n  if (route === 'urgent_idiom_gate') {\n    allOut.push({\n      pairedItem: { item: idx },\n      json: {\n        notificationType: 'urgent_108',\n        targetScope: 'caregivers',\n        excludePhone: senderPhone,\n        phoneNumberId,\n        messageBody: '🚨 URGENT ALERT from ' + senderName + ':\\n\"' + String(brain.original_message || '').slice(0, 300) + '\"\\n\\nSaathi ne 108 / emergency notice dikha diya hai. Please turant Ammi/Baba ko call karein! (Zoya first -> Bilal -> Imran)',\n      }\n    });\n    continue;\n  }\n\n  if (route === 'health_checkin') {\n    allOut.push({\n      pairedItem: { item: idx },\n      json: {\n        notificationType: 'health_checkin',\n        targetScope: 'caregivers',\n        excludePhone: senderPhone,\n        phoneNumberId,\n        messageBody: '💛 *Health Check-In* from ' + senderName + ':\\n\"' + String(brain.original_message || '').slice(0, 300) + '\"\\n\\nPlease jab time mile ' + senderName + ' ko call kar ke haal pooch lein (routine check-in — 108 emergency nahi hai).',\n      }\n    });\n    continue;\n  }\n\n  if (route === 'scam_shield_sandbox' && (brain.scam_assessment?.is_scam || brain.scam_assessment?.prompt_injection_detected)) {\n    const flags = Array.isArray(brain.scam_assessment?.red_flags) && brain.scam_assessment.red_flags.length\n      ? brain.scam_assessment.red_flags.join(', ')\n      : 'Suspicious link/request';\n    allOut.push({\n      pairedItem: { item: idx },\n      json: {\n        notificationType: 'scam_alert',\n        targetScope: 'caregivers',\n        excludePhone: senderPhone,\n        phoneNumberId,\n        messageBody: '🛡️ *Scam Alert* (' + senderName + ' ko suspicious message mila):\\n• Category: ' + String(brain.scam_assessment?.scam_category || 'scam') + '\\n• Red Flags: ' + flags + '\\n\\nSaathi ne savdhaan kar diya hai — please ek baar ' + senderName + ' ko call kar ke reassure kar dein.',\n      }\n    });\n    continue;\n  }\n\n  if (route === 'medical_followup_verified_fyi') {\n    const ext = brain.extracted || {};\n    const dateFmt = formatIso(ext.iso_date);\n    const rawCgCard = String(brain.caregiver_action_card || ext.caregiver_action_card || '').trim();\n    const isRx = /💊|prescription|tablet|medicine/i.test(rawCgCard + ' ' + String(ext.event_title || ''));\n    const icon = isRx ? '💊' : '🩺';\n    const cardBody = rawCgCard\n      ? stripLeadingCardHeader(rawCgCard)\n      : ('• ' + String(ext.subject_person || 'Family') + ' — ' + String(ext.event_title || '') + (dateFmt ? ' (' + dateFmt + ')' : '') + (ext.visit_summary ? '\\n• Notes: ' + ext.visit_summary : ''));\n    const parentRecap = String(brain.parent_calm_recap || ext.parent_calm_recap || '').trim();\n    allOut.push({\n      pairedItem: { item: idx },\n      json: {\n        notificationType: 'medical_fyi',\n        targetScope: 'caregivers',\n        excludePhone: senderPhone,\n        phoneNumberId,\n        messageBody: smartTruncate(icon + ' *Caregiver FYI — ' + String(ext.subject_person || 'Family') + '* (from ' + senderName + '):\\n' + cardBody + (conflictBullets ? '\\n⚠️ Nearby (±3d):\\n' + conflictBullets : ''), 4000),\n      }\n    });\n    const rawSubj = String(ext.subject_person || '').trim().toLowerCase();\n    const patientCanonical = /(ammi|amma|fatima|fatima|fatima|w\\/o saleem)/.test(rawSubj)\n      ? 'Ammi'\n      : (/(baba|abba|saleem)/.test(rawSubj) ? 'Baba' : '');\n    if (parentRecap && patientCanonical && senderName.toLowerCase() !== patientCanonical.toLowerCase()) {\n      allOut.push({\n        pairedItem: { item: idx },\n        json: {\n          notificationType: 'medical_parent_recap',\n          targetScope: 'member:' + patientCanonical,\n          excludePhone: senderPhone,\n          phoneNumberId,\n          messageBody: smartTruncate(parentRecap, 4000),\n        }\n      });\n    }\n    continue;\n  }\n\n  if (route === 'medical_followup_hold') {\n    const ext = brain.extracted || {};\n    const evId = String(brain.saved_event_id || '').trim();\n    const dateFmt = formatIso(ext.iso_date);\n    const rawCgCard = String(brain.caregiver_action_card || ext.caregiver_action_card || '').trim();\n    const isRx = /💊|prescription|tablet|medicine/i.test(rawCgCard + ' ' + String(ext.event_title || ''));\n    const icon = isRx ? '💊' : '🩺';\n    const body = rawCgCard\n      ? (icon + ' *Needs Caregiver Approval — ' + String(ext.subject_person || 'Family') + '*' + (evId ? ' (#' + evId + ')' : '') + ' · from ' + senderName + ':\\n' + stripLeadingCardHeader(rawCgCard))\n      : (icon + ' *Needs Caregiver Approval*' + (evId ? ' (#' + evId + ')' : '') + ' · from ' + senderName + ':\\n• Person: ' + String(ext.subject_person || 'Confirm person') + '\\n• Visit: ' + String(ext.event_title || '') + (ext.venue ? ' @ ' + ext.venue : '') + (dateFmt ? '\\n• Follow-up Date: ' + dateFmt + ' (' + String(ext.date_certainty || '') + ')' : '') + (ext.visit_summary ? '\\n• Notes: ' + ext.visit_summary : '') + (ext.visitloop_diff ? '\\n• VisitLoop Diff: ' + ext.visitloop_diff : ''));\n    const cta = '\\n\\nReply APPROVE' + (evId ? ' ' + evId : '') + ' (or REJECT' + (evId ? ' ' + evId : '') + ') to share with Ammi & Baba.';\n    allOut.push({\n      pairedItem: { item: idx },\n      json: {\n        notificationType: 'medical_hold',\n        targetScope: 'caregivers',\n        excludePhone: senderPhone,\n        phoneNumberId,\n        messageBody: smartTruncate(body + (conflictBullets ? '\\n⚠️ Nearby (±3d):\\n' + conflictBullets : '') + cta, 4000),\n      }\n    });\n    continue;\n  }\n\n  if (route === 'family_reminder_saved') {\n    const ext = brain.extracted || {};\n    const target = String(ext.subject_person || '').trim();\n    const dateFmt = formatIso(ext.iso_date);\n    const validNames = ['Imran', 'Zoya', 'Bilal', 'Ammi', 'Baba'];\n    const canonicalTarget = validNames.find(n => n.toLowerCase() === target.toLowerCase()) || '';\n    const targetScope = canonicalTarget ? ('member:' + canonicalTarget) : 'caregivers';\n    allOut.push({\n      pairedItem: { item: idx },\n      json: {\n        notificationType: 'family_reminder',\n        targetScope,\n        excludePhone: senderPhone,\n        phoneNumberId,\n        messageBody: '📌 *Family Reminder* (' + senderName + ' ki taraf se' + (canonicalTarget ? ' ' + canonicalTarget + ' ke liye' : '') + '):\\n• ' + String(ext.event_title || '') + (dateFmt ? ' (' + dateFmt + ')' : '') + (ext.venue ? ' @ ' + ext.venue : ''),\n      }\n    });\n    continue;\n  }\n\n  if (route === 'family_event_saved') {\n    const ext = brain.extracted || {};\n    const dateFmt = formatIso(ext.iso_date);\n    const evText = (String(ext.event_title || '') + ' ' + String(ext.venue || '')).toLowerCase();\n    const catHeader = /(wedding|shadi|shaadi|nikah|walima|engagement|mehendi|reception|haldi|muhurtham|invite|function|dawat)/i.test(evText)\n      ? '💌 *Wedding / Function*'\n      : (/(flight|airport|pickup|drop|train|travel|trip|ticket|arrival|departure)/i.test(evText)\n        ? '✈️ *Travel / Pickup*'\n        : (/(bill|invoice|receipt|document|fee|insurance|policy|passport)/i.test(evText)\n          ? '📄 *Document / Bill*'\n          : '📅 *Family Event*'));\n    allOut.push({\n      pairedItem: { item: idx },\n      json: {\n        notificationType: 'family_event',\n        targetScope: 'all_family',\n        excludePhone: senderPhone,\n        phoneNumberId,\n        messageBody: catHeader + ' (' + senderName + ' ne share kiya):\\n• ' + (ext.subject_person ? String(ext.subject_person) + ': ' : '') + String(ext.event_title || '') + (dateFmt ? ' (' + dateFmt + ')' : '') + (ext.venue ? ' @ ' + ext.venue : ''),\n      }\n    });\n  }\n}\n\nreturn allOut;",
+        "mode": "runOnceForAllItems"
+      },
+      "id": "1cfb380b-a738-46e8-9d12-8d94d922895b",
+      "name": "Build Proactive Fanout",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1968,
+        0
+      ],
+      "notes": "Builds WhatsApp fan-out alerts for Urgent 108, Scam Shield, Medical Follow-Up holds, and Family Events after sender reply succeeds."
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "cachedResultName": "Notify Saathi family WhatsApp",
+          "mode": "id",
+          "value": "wf-saathi-notify"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [],
+          "schema": [
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "notificationType",
+              "id": "notificationType",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "targetScope",
+              "id": "targetScope",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "excludePhone",
+              "id": "excludePhone",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "messageBody",
+              "id": "messageBody",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "phoneNumberId",
+              "id": "phoneNumberId",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "value": {
+            "excludePhone": "={{ $json.excludePhone }}",
+            "messageBody": "={{ $json.messageBody }}",
+            "notificationType": "={{ $json.notificationType }}",
+            "phoneNumberId": "={{ $json.phoneNumberId }}",
+            "targetScope": "={{ $json.targetScope }}"
+          }
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        },
+        "mode": "each"
+      },
+      "id": "4f44a098-de85-414e-83b8-15d9cc881fd1",
+      "name": "Dispatch Family Fanout",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        2208,
+        0
+      ],
+      "onError": "continueRegularOutput",
+      "notes": "Calls Notify Saathi family WhatsApp to deliver proactive alerts/updates across active Ring-1 members."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "parent-role-check",
+              "leftValue": "={{ $('Lookup Family Member').item.json.role === 'parent' }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              },
+              "rightValue": ""
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          }
+        },
+        "options": {}
+      },
+      "id": "0b4bb20a-8df9-44a0-9fec-4f076c7ea8fe",
+      "name": "Filter Parent Sender",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.4,
+      "position": [
+        1968,
+        -224
+      ],
+      "notes": "Passes only parent senders (Ammi & Baba) to TTS voice reply."
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "cachedResultName": "Send Saathi WhatsApp voice audio",
+          "mode": "id",
+          "value": "wf-saathi-voice"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [],
+          "schema": [
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "recipientPhone",
+              "id": "recipientPhone",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "textBody",
+              "id": "textBody",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "phoneNumberId",
+              "id": "phoneNumberId",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "value": {
+            "phoneNumberId": "={{ String($('Receive WhatsApp Message').first().json.metadata?.phone_number_id || $env.META_PHONE_NUMBER_ID || '') }}",
+            "recipientPhone": "={{ String((($('Expand Inbound Messages').item?.json?.currentMessage) || $('Receive WhatsApp Message').first().json.messages?.[0])?.from || '').replace(/[^0-9]/g, '') }}",
+            "textBody": "={{ String($('Run Saathi Brain').item.json.output || '').replace(/\\r\\n/g, '\\n').replace(/\\n+---\\n+\\[Saathi Step-4[^\\]]*\\][\\s\\S]*$/i, '').replace(/\\n+\\[(?:Safety Gate Fired[^\\]]*|Saathi [^\\]]*)\\][\\s\\S]*$/i, '').trim() }}"
+          }
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        },
+        "mode": "each"
+      },
+      "id": "013964c6-18f0-4586-89e7-859be0cc14df",
+      "name": "Send Parent Voice Audio",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        2208,
+        -224
+      ],
+      "onError": "continueRegularOutput",
+      "notes": "Calls Send Saathi WhatsApp voice audio so Ammi & Baba get a playable Dakhini audio reply."
+    },
+    {
+      "parameters": {
+        "operation": "removeItemsSeenInPreviousExecutions",
+        "dedupeValue": "={{ String($json.currentWamid || $json.messages?.[0]?.id || (($('Expand Inbound Messages').item?.json?.currentMessage) || $('Receive WhatsApp Message').first().json.messages?.[0])?.id || '') }}",
+        "options": {
+          "scope": "workflow",
+          "historySize": 10000
+        }
+      },
+      "id": "311a925e-3723-4bbb-9c56-aedb2f15db8e",
+      "name": "Deduplicate WhatsApp WAMID",
+      "type": "n8n-nodes-base.removeDuplicates",
+      "typeVersion": 2,
+      "position": [
+        320,
+        640
+      ],
+      "notes": "P0-7 deterministic wamid deduplication across WhatsApp webhook deliveries before family lookup or media/LLM calls."
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "id": "wa-opt-out-check",
+                    "leftValue": "={{ String($('Expand Inbound Messages').item.json.currentType || (($('Expand Inbound Messages').item?.json?.currentMessage) || $('Receive WhatsApp Message').first().json.messages?.[0])?.type || '') === 'text' && /^\\s*(stop|bas\\s*karo|aapu)\\s*[.!?]*$/i.test(String($('Expand Inbound Messages').item.json.currentText || (($('Expand Inbound Messages').item?.json?.currentMessage) || $('Receive WhatsApp Message').first().json.messages?.[0])?.text?.body || '')) }}",
+                    "operator": {
+                      "operation": "true",
+                      "singleValue": true,
+                      "type": "boolean"
+                    },
+                    "rightValue": ""
+                  }
+                ],
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                }
+              },
+              "renameOutput": true,
+              "outputKey": "opt_out"
+            },
+            {
+              "conditions": {
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "id": "wa-pause-today-check",
+                    "leftValue": "={{ String($('Expand Inbound Messages').item.json.currentType || (($('Expand Inbound Messages').item?.json?.currentMessage) || $('Receive WhatsApp Message').first().json.messages?.[0])?.type || '') === 'text' && /^\\s*pause\\s+today\\s*[.!?]*$/i.test(String($('Expand Inbound Messages').item.json.currentText || (($('Expand Inbound Messages').item?.json?.currentMessage) || $('Receive WhatsApp Message').first().json.messages?.[0])?.text?.body || '')) }}",
+                    "operator": {
+                      "operation": "true",
+                      "singleValue": true,
+                      "type": "boolean"
+                    },
+                    "rightValue": ""
+                  }
+                ],
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                }
+              },
+              "renameOutput": true,
+              "outputKey": "pause_today"
+            },
+            {
+              "conditions": {
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "id": "wa-resume-check",
+                    "leftValue": "={{ String($('Expand Inbound Messages').item.json.currentType || (($('Expand Inbound Messages').item?.json?.currentMessage) || $('Receive WhatsApp Message').first().json.messages?.[0])?.type || '') === 'text' && /^\\s*(resume|start|shuru|chalu\\s*karo|unpause)\\s*[.!?]*$/i.test(String($('Expand Inbound Messages').item.json.currentText || (($('Expand Inbound Messages').item?.json?.currentMessage) || $('Receive WhatsApp Message').first().json.messages?.[0])?.text?.body || '')) }}",
+                    "operator": {
+                      "operation": "true",
+                      "singleValue": true,
+                      "type": "boolean"
+                    },
+                    "rightValue": ""
+                  }
+                ],
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                }
+              },
+              "renameOutput": true,
+              "outputKey": "resume"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "normal_message"
+        }
+      },
+      "id": "e85e821d-2ad3-4219-a004-7be7e98c8531",
+      "name": "Check Opt-Out or Pause",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        448,
+        880
+      ],
+      "notes": "P1-1 deterministic pre-LLM opt-out (stop/bas karo/aapu) and pause today switch before message type routing."
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "dt-saathi-members",
+          "cachedResultName": "saathi family members"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "phoneNumber",
+              "keyValue": "={{ String((($('Expand Inbound Messages').item?.json?.currentMessage) || $('Receive WhatsApp Message').first().json.messages?.[0])?.from || '').replace(/[^0-9]/g, '') }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "optedOut": true
+          }
+        },
+        "options": {}
+      },
+      "id": "7d3b8124-3f81-42df-bc37-0867a15a33d2",
+      "name": "Mark Member Opted Out",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        720,
+        960
+      ],
+      "notes": "Sets optedOut = true in saathi_family_members without calling any LLM."
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "dt-saathi-members",
+          "cachedResultName": "saathi family members"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "phoneNumber",
+              "keyValue": "={{ String((($('Expand Inbound Messages').item?.json?.currentMessage) || $('Receive WhatsApp Message').first().json.messages?.[0])?.from || '').replace(/[^0-9]/g, '') }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "pauseUntil": "={{ DateTime.now().setZone($('Lookup Family Member').item.json.timezone || 'Asia/Kolkata').endOf('day').toISO() }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "e0126f7d-df70-441c-9ac7-42068fc659db",
+      "name": "Mark Member Paused Today",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        720,
+        1152
+      ],
+      "notes": "Sets pauseUntil to end of today in recipient timezone without calling any LLM."
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "phoneNumberId": "={{ String($('Receive WhatsApp Message').first().json.metadata?.phone_number_id || $env.META_PHONE_NUMBER_ID || '') }}",
+        "recipientPhoneNumber": "={{ (($('Expand Inbound Messages').item?.json?.currentMessage) || $('Receive WhatsApp Message').first().json.messages?.[0])?.from || '' }}",
+        "textBody": "={{ (() => { let m = {}; try { m = $('Lookup Family Member').item.json || {}; } catch (e) {} const isEn = String(m.preferredLanguage || '').toLowerCase() === 'english' || ['imran', 'bilal'].includes(String(m.memberName || '').trim().toLowerCase()); return isEn ? 'Got it — Saathi updates are turned off for you. Reply RESUME anytime to turn them back on.' : 'Ji, maine aapke liye Saathi updates band kar diye hain. Jab chahein RESUME ya SHURU likh kar phir shuru kar sakte hain.'; })() }}",
+        "additionalFields": {}
+      },
+      "id": "b841c0cd-c6c2-4705-9546-fcfd3cbd81b9",
+      "name": "Send Opt-Out Confirmation",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1.1,
+      "position": [
+        992,
+        960
+      ],
+      "webhookId": "35867f00-798a-4dcb-a3d6-be141bcc9d3d",
+      "credentials": {
+        "whatsAppApi": {
+          "id": "cred-saathi-whatsapp",
+          "name": "Saathi WhatsApp API"
+        }
+      },
+      "notes": "Sends calm Dakhini opt-out confirmation on WhatsApp."
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "phoneNumberId": "={{ String($('Receive WhatsApp Message').first().json.metadata?.phone_number_id || $env.META_PHONE_NUMBER_ID || '') }}",
+        "recipientPhoneNumber": "={{ (($('Expand Inbound Messages').item?.json?.currentMessage) || $('Receive WhatsApp Message').first().json.messages?.[0])?.from || '' }}",
+        "textBody": "={{ (() => { let m = {}; try { m = $('Lookup Family Member').item.json || {}; } catch (e) {} const isEn = String(m.preferredLanguage || '').toLowerCase() === 'english' || ['imran', 'bilal'].includes(String(m.memberName || '').trim().toLowerCase()); return isEn ? 'Saathi reminders are paused for today and will resume tomorrow morning. Reply RESUME anytime to unpause sooner.' : 'Ji, aaj ke liye Saathi reminders pause kar diye gaye hain. Kal subah se phir normally chalenge (ya jaldi shuru karne ke liye RESUME bhejein).'; })() }}",
+        "additionalFields": {}
+      },
+      "id": "3dc56242-1758-4c9b-abbc-9d7eb13bca1c",
+      "name": "Send Pause Confirmation",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1.1,
+      "position": [
+        992,
+        1152
+      ],
+      "webhookId": "386d0c2b-1a25-4de9-a25b-2e7caf04afbe",
+      "credentials": {
+        "whatsAppApi": {
+          "id": "cred-saathi-whatsapp",
+          "name": "Saathi WhatsApp API"
+        }
+      },
+      "notes": "Sends calm Dakhini pause-today confirmation on WhatsApp."
+    },
+    {
+      "parameters": {
+        "jsCode": "const out = [];\nconst inputItems = $input.all();\nfor (let inputIdx = 0; inputIdx < inputItems.length; inputIdx += 1) {\n  const item = inputItems[inputIdx] || {};\n  const payload = item.json || {};\n  const messages = Array.isArray(payload.messages) ? payload.messages : [];\n  const contacts = Array.isArray(payload.contacts) ? payload.contacts : [];\n  const phoneNumberId = String(payload.metadata?.phone_number_id || $env.META_PHONE_NUMBER_ID || '').trim();\n  for (let i = 0; i < messages.length; i += 1) {\n    const msg = messages[i];\n    if (!msg || !msg.id) continue;\n    const contact = contacts[i] || contacts[0] || {};\n    out.push({\n      json: {\n        ...payload,\n        messages: [msg],\n        contacts: contact ? [contact] : [],\n        currentMessage: msg,\n        currentWamid: String(msg.id || ''),\n        currentFrom: String(msg.from || '').replace(/[^0-9]/g, ''),\n        currentType: String(msg.type || ''),\n        currentText: String(msg.text?.body || '').trim(),\n        phoneNumberId,\n      },\n      pairedItem: { item: inputIdx },\n    });\n  }\n}\nreturn out;"
+      },
+      "id": "1a2b3c4d-5e6f-4789-abcd-ef0123456789",
+      "name": "Expand Inbound Messages",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        296,
+        640
+      ],
+      "notes": "Expands batched Meta messages[] into one item per message before wamid deduplication (DIR-06 / ARCH-4)."
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "dt-saathi-members",
+          "cachedResultName": "saathi family members"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "phoneNumber",
+              "keyValue": "={{ String($('Expand Inbound Messages').item.json.currentFrom || (($('Expand Inbound Messages').item?.json?.currentMessage) || $('Receive WhatsApp Message').first().json.messages?.[0])?.from || '').replace(/[^0-9]/g, '') }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "optedOut": false,
+            "pauseUntil": ""
+          }
+        },
+        "options": {}
+      },
+      "id": "2b3c4d5e-6f70-489a-bcde-f01234567890",
+      "name": "Mark Member Resumed",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        720,
+        1344
+      ],
+      "notes": "Clears optedOut=false and pauseUntil='' on RESUME/START/SHURU command (DIR-12 / ARCH-11b)."
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "phoneNumberId": "={{ String($('Expand Inbound Messages').item.json.phoneNumberId || $('Receive WhatsApp Message').first().json.metadata?.phone_number_id || $env.META_PHONE_NUMBER_ID || '') }}",
+        "recipientPhoneNumber": "={{ String($('Expand Inbound Messages').item.json.currentFrom || (($('Expand Inbound Messages').item?.json?.currentMessage) || $('Receive WhatsApp Message').first().json.messages?.[0])?.from || '') }}",
+        "textBody": "={{ (() => { const m = $('Lookup Family Member').item.json || {}; const isEn = String(m.preferredLanguage || '').toLowerCase() === 'english' || ['imran', 'bilal'].includes(String(m.memberName || '').trim().toLowerCase()); return isEn ? 'Welcome back! Saathi updates and reminders are active again for you.' : 'Ji, aapke liye Saathi updates aur reminders phir se shuru kar diye gaye hain!'; })() }}",
+        "additionalFields": {}
+      },
+      "id": "3c4d5e6f-7081-49ab-cdef-012345678901",
+      "name": "Send Resume Confirmation",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1.1,
+      "position": [
+        992,
+        1344
+      ],
+      "webhookId": "4d5e6f70-8192-4abc-def0-123456789012",
+      "credentials": {
+        "whatsAppApi": {
+          "id": "cred-saathi-whatsapp",
+          "name": "Saathi WhatsApp API"
+        }
+      },
+      "notes": "Language-aware confirmation when member resumes Saathi updates."
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.SAATHI_SUPABASE_URL || '').replace(/\\/+$/, '') + '/rest/v1/rpc/saathi_whatsapp_gate' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "={{ $env.SAATHI_SUPABASE_SERVICE_KEY || '' }}"
+            },
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + ($env.SAATHI_SUPABASE_SERVICE_KEY || '') }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ p_family_id: $env.SAATHI_FAMILY_ID || '201fbf4e-f1c8-4088-af31-cda63884fdb3', p_wamid: $json.currentWamid || $json.currentMessage?.id || '', p_sender_phone: $json.currentFrom || $json.currentMessage?.from || '', p_message_type: $json.currentMessage?.type || 'text' }) }}",
+        "options": {
+          "timeout": 4000
+        }
+      },
+      "id": "643167ac-630b-4ae7-9d59-7dfcb46917a3",
+      "name": "Check Supabase Gate",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        416,
+        520
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const gateItems = $input.all();\nconst expandedItems = $('Expand Inbound Messages').all();\nconst out = [];\nfor (let i = 0; i < expandedItems.length; i += 1) {\n  const exp = expandedItems[i] || {};\n  const gate = gateItems[i]?.json || {};\n  if (gate && gate.allowed === false) {\n    continue;\n  }\n  out.push({\n    json: exp.json || {},\n    pairedItem: { item: i },\n  });\n}\nreturn out;"
+      },
+      "id": "8a6c42a6-e80c-4712-9e4d-36604b35e002",
+      "name": "Enforce Supabase Gate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        536,
+        520
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Receive WhatsApp Message": {
+      "main": [
+        [
+          {
+            "node": "Filter User Messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get WhatsApp Media URL": {
+      "main": [
+        [
+          {
+            "node": "Download WhatsApp Media",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send WhatsApp Error Fallback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download WhatsApp Media": {
+      "main": [
+        [
+          {
+            "node": "Prepare Saathi Input",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send WhatsApp Error Fallback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Saathi Input": {
+      "main": [
+        [
+          {
+            "node": "Run Saathi Brain",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Saathi Brain": {
+      "main": [
+        [
+          {
+            "node": "Send WhatsApp Reply",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Build Proactive Fanout",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Filter Parent Sender",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send WhatsApp Error Fallback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route WhatsApp Message Type": {
+      "main": [
+        [
+          {
+            "node": "Handle Caregiver Approval",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Get WhatsApp Media URL",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Saathi Input",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Unsupported Type Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Handle Caregiver Approval": {
+      "main": [
+        [
+          {
+            "node": "Send Approval Reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send WhatsApp Error Fallback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Proactive Fanout": {
+      "main": [
+        [
+          {
+            "node": "Dispatch Family Fanout",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Parent Sender": {
+      "main": [
+        [
+          {
+            "node": "Send Parent Voice Audio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter User Messages": {
+      "main": [
+        [
+          {
+            "node": "Expand Inbound Messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Deduplicate WhatsApp WAMID": {
+      "main": [
+        [
+          {
+            "node": "Lookup Family Member",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lookup Family Member": {
+      "main": [
+        [
+          {
+            "node": "Check Opt-Out or Pause",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Opt-Out or Pause": {
+      "main": [
+        [
+          {
+            "node": "Mark Member Opted Out",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark Member Paused Today",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark Member Resumed",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Route WhatsApp Message Type",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Member Opted Out": {
+      "main": [
+        [
+          {
+            "node": "Send Opt-Out Confirmation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Member Paused Today": {
+      "main": [
+        [
+          {
+            "node": "Send Pause Confirmation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Expand Inbound Messages": {
+      "main": [
+        [
+          {
+            "node": "Check Supabase Gate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Member Resumed": {
+      "main": [
+        [
+          {
+            "node": "Send Resume Confirmation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Supabase Gate": {
+      "main": [
+        [
+          {
+            "node": "Enforce Supabase Gate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enforce Supabase Gate": {
+      "main": [
+        [
+          {
+            "node": "Deduplicate WhatsApp WAMID",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true,
+    "timezone": "Asia/Kolkata",
+    "timeSavedMode": "fixed",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "versionId": "192475f6-9d8a-455f-885d-68df7456d26f",
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp",
+    "instanceId": "9ce8c0b2adde88876cee8329b59435becd4fe201ca9bf1f397c3a0ec21e5ee7d"
+  },
+  "nodeGroups": [
+    {
+      "id": "127f92ba-a4ea-418b-9512-dbd3e8803e6e",
+      "name": "Filter & Allowlist WhatsApp",
+      "nodeIds": [
+        "b21e89a2-0823-4c11-8d39-88262974a091",
+        "311a925e-3723-4bbb-9c56-aedb2f15db8e",
+        "cea5e802-c31e-4ea9-85f7-e587a36f11fd"
+      ],
+      "description": "Drops status updates, deduplicates wamid, and enforces Ring-1 phone allowlist via saathi_family_members."
+    },
+    {
+      "id": "d1ad51cf-10c6-4863-aeeb-8801b7c43dac",
+      "name": "Prepare & Run Saathi",
+      "nodeIds": [
+        "875807d2-b7a8-429d-9999-ac3f8dc19425",
+        "ab4f0e7e-91bb-4a6f-9515-f5c13b4f5418"
+      ],
+      "description": "Normalizes WhatsApp payload/binary and invokes Process Saathi family message sub-workflow."
+    },
+    {
+      "id": "295e386c-87c2-42c1-88e2-5f0d5f0ecd9e",
+      "name": "Proactive Family Fanout",
+      "nodeIds": [
+        "1cfb380b-a738-46e8-9d12-8d94d922895b",
+        "4f44a098-de85-414e-83b8-15d9cc881fd1"
+      ],
+      "description": "Builds alert payloads for Urgent 108, Scam Shield, medical holds, or family events and fans them out on WhatsApp."
+    },
+    {
+      "id": "6805b589-21d3-467c-92ce-01941c6bdf17",
+      "name": "Parent Voice Reply",
+      "nodeIds": [
+        "0b4bb20a-8df9-44a0-9fec-4f076c7ea8fe",
+        "013964c6-18f0-4586-89e7-859be0cc14df"
+      ],
+      "description": "Sends playable Dakhini TTS audio replies to parent members (Ammi & Baba) after text delivery."
+    }
+  ],
+  "id": "wf-saathi-receive",
+  "tags": [
+    {
+      "updatedAt": "2026-12-02T12:02:27.354Z",
+      "createdAt": "2026-12-02T12:02:27.354Z",
+      "id": "Ht0otfapGRTFWbay",
+      "name": "saathi"
+    },
+    {
+      "updatedAt": "2026-12-02T12:47:07.812Z",
+      "createdAt": "2026-12-02T12:47:07.812Z",
+      "id": "d3obDRsmeEYU9sWa",
+      "name": "visitloop"
+    },
+    {
+      "updatedAt": "2026-12-02T13:09:33.002Z",
+      "createdAt": "2026-12-02T13:09:33.002Z",
+      "id": "OVQ9qIOOqKzfuCc0",
+      "name": "multimodal"
+    },
+    {
+      "updatedAt": "2026-12-02T15:32:42.578Z",
+      "createdAt": "2026-12-02T15:32:42.578Z",
+      "id": "DYl4jjKhJjE5jxWi",
+      "name": "whatsapp"
+    },
+    {
+      "updatedAt": "2026-12-02T15:32:42.647Z",
+      "createdAt": "2026-12-02T15:32:42.647Z",
+      "id": "CjY1KVpkF6EXgt5e",
+      "name": "step-5"
+    },
+    {
+      "updatedAt": "2026-12-03T13:29:39.599Z",
+      "createdAt": "2026-12-03T13:29:39.599Z",
+      "id": "OgZTCq5wYwfMNql6",
+      "name": "allowlist"
+    },
+    {
+      "updatedAt": "2026-12-03T14:05:51.775Z",
+      "createdAt": "2026-12-03T14:05:51.775Z",
+      "id": "gWlI7BXkA0KKRVFY",
+      "name": "fanout"
+    }
+  ]
+}

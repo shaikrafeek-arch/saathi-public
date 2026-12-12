@@ -1,0 +1,586 @@
+{
+  "name": "Send Saathi daily reminders",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 8,
+              "triggerAtMinute": 30
+            }
+          ]
+        }
+      },
+      "id": "6312083f-525a-4ad6-92a8-ab1bb34877f7",
+      "name": "Daily Morning Reminder Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        96
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "dt-saathi-events",
+          "cachedResultName": "saathi family events"
+        },
+        "returnAll": true
+      },
+      "id": "61c9fc5f-96bf-4fc4-94b1-dbb2456a3001",
+      "name": "Load Active Events",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        224,
+        96
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "dt-saathi-members",
+          "cachedResultName": "saathi family members"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "active",
+              "condition": "isTrue"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "id": "8fb53811-fae0-43f7-8c24-1b5c5c92048f",
+      "name": "Load Active Family",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        448,
+        96
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "jsCode": "let killSwitchActive = false;\ntry {\n  const ks = $('Check Supabase Kill Switch').first()?.json;\n  if (ks && ks.kill_switch_active === true) killSwitchActive = true;\n} catch (e) {}\nif (killSwitchActive) return [];\n\nconst events = $('Load Active Events').all().map(i => i.json || {}).filter(e => e && e.eventTitle);\nconst nowMs = Date.now();\nconst phoneNumberId = String($env.META_PHONE_NUMBER_ID || '').trim();\n\nconst smartTruncate = (text, maxLen) => {\n  const s = String(text || '').trim();\n  if (s.length <= maxLen) return s;\n  const ctaMatch = s.match(/(\\n\\n[^\\n]*\\bAPPROVE\\b[^\\n]*)$/i);\n  const cta = ctaMatch ? ctaMatch[1] : '';\n  const budget = Math.max(40, maxLen - cta.length - 1);\n  let head = s.slice(0, budget);\n  const lastBreak = Math.max(head.lastIndexOf('\\n'), head.lastIndexOf(' '));\n  if (lastBreak > budget * 0.6) head = head.slice(0, lastBreak);\n  return (head.trimEnd() + '…' + cta).slice(0, maxLen);\n};\n\nconst cleanTpl = (s, maxLen, fallback) => {\n  const flat = String(s || '')\n    .replace(/\\*/g, '')\n    .replace(/\\r?\\n+/g, ' | ')\n    .replace(/\\t+/g, ' ')\n    .replace(/ {2,}/g, ' ')\n    .trim();\n  if (!flat) return fallback;\n  if (flat.length <= maxLen) return flat;\n  const ctaMatch = flat.match(/(\\|?\\s*[^|]*\\bAPPROVE\\b[^|]*)$/i);\n  const cta = ctaMatch ? ' ' + ctaMatch[1].trim() : '';\n  const budget = Math.max(30, maxLen - cta.length - 1);\n  let head = flat.slice(0, budget);\n  const lastSpace = head.lastIndexOf(' ');\n  if (lastSpace > budget * 0.6) head = head.slice(0, lastSpace);\n  return (head.trimEnd() + '…' + cta).trim().slice(0, maxLen) || fallback;\n};\n\nconst capList = (items, maxItems) => {\n  if (items.length <= maxItems) return items;\n  return [...items.slice(0, maxItems), '• +' + (items.length - maxItems) + ' more in Saathi'];\n};\n\nconst isPaused = (pauseVal) => {\n  const raw = String(pauseVal || '').trim();\n  if (!raw) return false;\n  if (/^\\d{4}-\\d{2}-\\d{2}$/.test(raw)) {\n    const todayIst = new Date(nowMs + 330 * 60 * 1000).toISOString().slice(0, 10);\n    return raw >= todayIst;\n  }\n  const parsed = Date.parse(raw);\n  return !Number.isNaN(parsed) && parsed > nowMs;\n};\n\nconst getLocalHour = (tz) => {\n  try {\n    const hourStr = new Intl.DateTimeFormat('en-US', {\n      timeZone: tz,\n      hour: 'numeric',\n      hour12: false,\n    }).format(new Date(nowMs));\n    return Number(hourStr) % 24;\n  } catch {\n    return 12;\n  }\n};\n\nconst isInQuietHours = (member) => {\n  const tz = String(member.timezone || (String(member.location || '').toLowerCase() === 'tokyo' ? 'Asia/Tokyo' : 'Asia/Kolkata')).trim() || 'Asia/Kolkata';\n  const hour = getLocalHour(tz);\n  if (tz === 'Asia/Tokyo') return hour >= 23 || hour < 7;\n  if (member.role === 'parent') return hour >= 21 || hour < 7;\n  return hour >= 23 || hour < 7;\n};\n\nconst members = $('Load Active Family').all().map(i => i.json || {})\n  .map(m => ({ ...m, cleanPhone: String(m.phoneNumber || '').replace(/[^0-9]/g, '') }))\n  .filter(m => m.cleanPhone && m.optedOut !== true && String(m.optedOut || '').toLowerCase() !== 'true' && !isPaused(m.pauseUntil) && !isInQuietHours(m));\n\nif (!events.length || !members.length) {\n  return [];\n}\n\nconst istNow = new Date(nowMs + 330 * 60 * 1000);\nconst todayUtcMs = Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate());\nconst months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];\nconst days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];\nconst todayLabel = istNow.getUTCDate() + ' ' + months[istNow.getUTCMonth()] + ' ' + istNow.getUTCFullYear() + ' (' + days[istNow.getUTCDay()] + ')';\n\nconst normalizeIstDate = (iso) => {\n  const s = String(iso || '').trim();\n  if (!s) return '';\n  if (/^\\d{4}-\\d{2}-\\d{2}$/.test(s)) return s;\n  const isoStr = /^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}/.test(s) ? s.replace(' ', 'T') + 'Z' : s;\n  const ms = Date.parse(isoStr);\n  if (Number.isNaN(ms)) return '';\n  return new Date(ms + 330 * 60 * 1000).toISOString().slice(0, 10);\n};\nconst parseDaysLeft = (iso) => {\n  const norm = normalizeIstDate(iso);\n  const m = norm.match(/^(\\d{4})-(\\d{2})-(\\d{2})$/);\n  if (!m) return null;\n  const evMs = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));\n  return Math.round((evMs - todayUtcMs) / 86400000);\n};\nconst formatIso = (iso) => {\n  const norm = normalizeIstDate(iso);\n  const m = norm.match(/^(\\d{4})-(\\d{2})-(\\d{2})$/);\n  if (!m) return String(iso || '').trim();\n  return Number(m[3]) + ' ' + (months[Number(m[2]) - 1] || m[2]) + ' ' + m[1];\n};\n\nconst isMedicalEvent = (ev) => {\n  const it = String(ev.inputType || '').toLowerCase();\n  const cat = String(ev.category || '').toLowerCase();\n  const title = String(ev.eventTitle || '').toLowerCase();\n  return (\n    it.includes('medical') ||\n    cat === 'medical' ||\n    /doctor|dr\\.|hospital|clinic|checkup|follow[- ]?up|cardio|ortho|lab|x-ray/i.test(title)\n  );\n};\n\n// Strip [PARENT_RECAP]: cleanly to extract verified clinical note for caregivers (DIR-15 / ARCH-10 / QA-11)\nconst extractPriorClinicalSummary = (prior) => {\n  const rawSummary = String(prior?.visitSummary || '').trim();\n  if (rawSummary) {\n    const clinicalPart = rawSummary.split(/\\n?\\[PARENT_RECAP\\]:/i)[0].trim();\n    if (clinicalPart) return clinicalPart;\n    const recapPart = rawSummary.replace(/^\\[PARENT_RECAP\\]:\\s*/i, '').trim();\n    if (recapPart) return recapPart;\n  }\n  return String(prior?.notes || prior?.eventTitle || '').trim();\n};\n\nconst findPriorMedicalNote = (personName, currentEvent) => {\n  const target = String(personName || '').trim().toLowerCase();\n  const matches = events\n    .filter(e =>\n      e !== currentEvent &&\n      String(e.subjectPerson || '').trim().toLowerCase() === target &&\n      isMedicalEvent(e) &&\n      String(e.status || '') !== 'cancelled' &&\n      String(e.status || '') !== 'needs_caregiver_verify' &&\n      (!e.isoDate || !currentEvent.isoDate || String(e.isoDate) < String(currentEvent.isoDate))\n    )\n    .sort((a, b) => String(b.isoDate || '').localeCompare(String(a.isoDate || '')));\n  return matches[0] || null;\n};\n\nconst liveEvents = events.filter(e => e.status !== 'cancelled' && e.status !== 'completed');\n\nconst queues = new Map();\nconst pushLine = (memberName, bucket, line) => {\n  if (!queues.has(memberName)) {\n    queues.set(memberName, { t0: [], t1: [], prep: [], holds: [], booking: [] });\n  }\n  const q = queues.get(memberName);\n  if (!q[bucket].includes(line)) {\n    q[bucket].push(line);\n  }\n};\n\nconst caregivers = members.filter(m => m.role === 'caregiver');\nconst findByName = (name) => {\n  const target = String(name || '').trim().toLowerCase();\n  return members.find(m => String(m.memberName || '').trim().toLowerCase() === target);\n};\n\nconst MAX_HOLD_AGE_MS = 14 * 86400000;\nconst seenHoldKeys = new Set();\n\nfor (const ev of liveEvents) {\n  const dl = parseDaysLeft(ev.isoDate);\n  const dateStr = ev.isoDate ? formatIso(ev.isoDate) : 'date pending';\n  const venueStr = ev.venue ? ' @ ' + ev.venue : '';\n  const who = String(ev.subjectPerson || 'Family').trim();\n  const status = String(ev.status || '').trim();\n\n  if (status === 'needs_caregiver_verify') {\n    const createdMs = Date.parse(String(ev.createdAt || ev.updatedAt || ''));\n    const tooOldCreated = !Number.isNaN(createdMs) && (nowMs - createdMs > MAX_HOLD_AGE_MS);\n    const pastDueHold = dl !== null && dl < -14;\n    const dedupKey = [who.toLowerCase(), String(ev.eventTitle || '').trim().toLowerCase(), String(ev.isoDate || '').trim()].join('__');\n    if (!tooOldCreated && !pastDueHold && !seenHoldKeys.has(dedupKey)) {\n      seenHoldKeys.add(dedupKey);\n      const idTag = ev.id ? ' #' + ev.id : '';\n      const line = '• ' + who + ': ' + ev.eventTitle + ' (' + dateStr + venueStr + ') — reply APPROVE' + (ev.id ? ' ' + ev.id : '') + (idTag ? ' (' + idTag.trim() + ')' : '');\n      for (const cg of caregivers) {\n        pushLine(cg.memberName, 'holds', line.trim());\n      }\n    }\n  }\n\n  if (dl === null) continue;\n\n  if ((ev.dateCertainty === 'needs_booking' || ev.dateCertainty === 'relative_window') && dl >= 12 && dl <= 14) {\n    const line = '• ' + who + ': ' + ev.eventTitle + ' (' + dateStr + venueStr + ', ' + dl + ' din baaki — slot book karna baaki hai)';\n    for (const cg of caregivers) {\n      pushLine(cg.memberName, 'booking', line);\n    }\n  }\n\n  if (dl === 0 || dl === 1) {\n    const bucket = dl === 0 ? 't0' : 't1';\n    const dayTag = dl === 0 ? 'Aaj' : 'Kal';\n    if (ev.inputType === 'family_reminder') {\n      const directMember = findByName(who);\n      if (directMember) {\n        const line = directMember.role === 'parent'\n          ? ('• ' + ev.eventTitle + venueStr + ' (' + dateStr + ')')\n          : ('• ' + dayTag + ' (' + dateStr + '): ' + ev.eventTitle + venueStr);\n        pushLine(directMember.memberName, bucket, line);\n      } else {\n        const line = '• ' + dayTag + ' (' + dateStr + '): ' + ev.eventTitle + venueStr;\n        for (const cg of caregivers) pushLine(cg.memberName, bucket, line);\n      }\n    } else if (status === 'active' || status === 'verified_shared') {\n      for (const m of members) {\n        if (m.role === 'caregiver') {\n          const cgLine = '• ' + who + ': ' + ev.eventTitle + venueStr + ' (' + dateStr + ')';\n          pushLine(m.memberName, bucket, cgLine);\n        } else if (status === 'verified_shared' || /ammi|baba|imran|bilal|zoya/i.test(who)) {\n          const parentLine = '• ' + who + ' — ' + ev.eventTitle + venueStr + ' (' + dateStr + ')';\n          pushLine(m.memberName, bucket, parentLine);\n        }\n      }\n      if (dl === 1 && isMedicalEvent(ev)) {\n        const prior = findPriorMedicalNote(who, ev);\n        const priorSummary = prior ? extractPriorClinicalSummary(prior).slice(0, 140) : '';\n        const prepLines = [\n          '• *Who / When:* ' + who + ' — ' + ev.eventTitle + ' (' + dateStr + venueStr + ')',\n          priorSummary\n            ? ('  *Last Note (' + formatIso(prior.isoDate || '') + '):* ' + priorSummary)\n            : '  *Last Note:* First recorded visit',\n          '  *Carry:* Purana parcha, reports, aur dawai ki list saath rakhein.',\n        ].join('\\n');\n        for (const cg of caregivers) {\n          pushLine(cg.memberName, 'prep', prepLines);\n        }\n      }\n    }\n  }\n}\n\nconst out = [];\nfor (const m of members) {\n  const q = queues.get(m.memberName);\n  if (!q) continue;\n  const parts = [];\n  const isParent = m.role === 'parent';\n\n  if (isParent) {\n    if (q.t0.length) parts.push('🔔 *Aaj:*\\n' + capList(q.t0, 5).join('\\n'));\n    if (q.t1.length) parts.push('📅 *Kal:*\\n' + capList(q.t1, 5).join('\\n'));\n    if (!parts.length) continue;\n    const header = '☀️ Assalamu Alaikum ' + m.memberName + '! Aaj ' + todayLabel + ' ka chhota sa update:\\n\\n';\n    const footer = '\\n\\n💛 Zoya, Bilal aur Imran sab updates par saath hain.';\n    const messageBody = smartTruncate(header + parts.join('\\n\\n') + footer, 4000);\n    out.push({\n      json: {\n        recipientPhone: m.cleanPhone,\n        recipientName: String(m.memberName),\n        role: 'parent',\n        phoneNumberId,\n        messageBody,\n        templateName: 'saathi_daily_reminder',\n        templateActive: true,\n        tplRecipient: cleanTpl(m.memberName, 60, 'Family'),\n        tplDate: cleanTpl(todayLabel, 60, 'Today'),\n        tplDetails: cleanTpl(parts.join(' | '), 750, 'Aaj sab aaram se hai.'),\n      }\n    });\n  } else {\n    if (q.t0.length) parts.push('🔔 *Today:*\\n' + capList(q.t0, 6).join('\\n'));\n    if (q.t1.length) parts.push('📅 *Tomorrow:*\\n' + capList(q.t1, 6).join('\\n'));\n    if (q.prep.length) parts.push('📋 *VisitLoop Prep Brief (Tomorrow):*\\n' + capList(q.prep, 4).join('\\n'));\n    if (q.holds.length) parts.push('🩺 *Needs Caregiver Approval (' + q.holds.length + '):*\\n' + capList(q.holds, 5).join('\\n'));\n    if (q.booking.length) parts.push('🗓️ *Booking Follow-ups (14d window):*\\n' + capList(q.booking, 6).join('\\n'));\n    if (!parts.length) continue;\n\n    const header = '☀️ Assalamu Alaikum ' + m.memberName + ', Saathi Morning Reminder — ' + todayLabel + ':\\n\\n';\n    const messageBody = smartTruncate(header + parts.join('\\n\\n'), 4000);\n    out.push({\n      json: {\n        recipientPhone: m.cleanPhone,\n        recipientName: String(m.memberName),\n        role: String(m.role || 'caregiver'),\n        phoneNumberId,\n        messageBody,\n        templateName: 'saathi_daily_reminder',\n        templateActive: true,\n        tplRecipient: cleanTpl(m.memberName, 60, 'Family'),\n        tplDate: cleanTpl(todayLabel, 60, 'Today'),\n        tplDetails: cleanTpl(parts.join(' | '), 750, 'No pending items today.'),\n      }\n    });\n  }\n}\n\nreturn out;"
+      },
+      "id": "defa9033-5630-4d7a-beb3-8d121839faf7",
+      "name": "Build Daily Reminders",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        96
+      ],
+      "executeOnce": true,
+      "notes": "Computes T-0 due today, T-1 tomorrow, VisitLoop T-24h prep briefs for tomorrow's medical appointments, directed family reminders, pending caregiver [Verify & Share] holds, and T-14d booking nudges in Asia/Kolkata IST. Returns [] on quiet days."
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "phoneNumberId": "={{ $json.phoneNumberId }}",
+        "recipientPhoneNumber": "={{ $json.recipientPhone }}",
+        "textBody": "={{ $json.messageBody }}",
+        "additionalFields": {}
+      },
+      "id": "1248c991-85ab-4703-b146-f026e3baaca0",
+      "name": "Send Reminder WhatsApp",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1.1,
+      "position": [
+        896,
+        96
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
+      "webhookId": "f43df49c-90e9-4aad-845a-d0c52eaa10d0",
+      "credentials": {
+        "whatsAppApi": {
+          "id": "cred-saathi-whatsapp",
+          "name": "Saathi WhatsApp API"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {},
+      "id": "42e02db9-c9ed-4693-8209-c86c88fd9b5c",
+      "name": "Log Reminder Sent",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1120,
+        0
+      ],
+      "notes": "Terminal branch for delivered daily WhatsApp reminders."
+    },
+    {
+      "parameters": {},
+      "id": "c6834811-9d0a-4e80-97ab-ac007915e1b2",
+      "name": "Log Outside 24h Window",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1120,
+        192
+      ],
+      "notes": "Captures recipients outside Meta 24-hour free-form reply window without failing reminders for active family members."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "parent-daily-check",
+              "leftValue": "={{ $('Build Daily Reminders').item.json.role === 'parent' }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              },
+              "rightValue": ""
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          }
+        },
+        "options": {}
+      },
+      "id": "9850be02-4a65-466a-8fa2-bd8617c0c59a",
+      "name": "Filter Parent Voice Targets",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.4,
+      "position": [
+        1120,
+        -160
+      ],
+      "notes": "Passes only delivered parent recipients to TTS audio follow-up."
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "cachedResultName": "Send Saathi WhatsApp voice audio",
+          "mode": "id",
+          "value": "wf-saathi-voice"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [],
+          "schema": [
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "recipientPhone",
+              "id": "recipientPhone",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "textBody",
+              "id": "textBody",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "phoneNumberId",
+              "id": "phoneNumberId",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "value": {
+            "phoneNumberId": "={{ $('Build Daily Reminders').item.json.phoneNumberId }}",
+            "recipientPhone": "={{ $('Build Daily Reminders').item.json.recipientPhone }}",
+            "textBody": "={{ $('Build Daily Reminders').item.json.messageBody }}"
+          }
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "id": "864ac092-c16f-41ab-936a-2cf020c8a9f9",
+      "name": "Send Parent Voice Audio",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        1344,
+        -160
+      ],
+      "onError": "continueRegularOutput",
+      "notes": "Follows up delivered parent reminders with playable Dakhini TTS audio."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "has-reminder-check",
+              "leftValue": "={{ Boolean(String($json.recipientPhone || '').trim() && String($json.messageBody || '').trim()) }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              },
+              "rightValue": ""
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          }
+        },
+        "options": {}
+      },
+      "id": "f50bdc2d-b0eb-4d3e-a2d6-922e5bc0b456",
+      "name": "Has Reminder Targets?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        784,
+        96
+      ],
+      "notes": "P1-1 outbound guard ensuring non-empty recipientPhone and messageBody before WhatsApp send."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "daily-template-active-check",
+              "leftValue": "={{ Boolean($('Build Daily Reminders').item.json.templateActive === true) }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              },
+              "rightValue": ""
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          }
+        },
+        "options": {}
+      },
+      "id": "0039711e-94f7-4296-91f9-39c3280956ef",
+      "name": "Check Daily Template Ready",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        1344,
+        192
+      ],
+      "notes": "P1-2: Gate >24h template fallback ON now that saathi_daily_reminder is active in Meta WhatsApp Manager."
+    },
+    {
+      "parameters": {
+        "phoneNumberId": "={{ $('Build Daily Reminders').item.json.phoneNumberId }}",
+        "recipientPhoneNumber": "={{ $('Build Daily Reminders').item.json.recipientPhone }}",
+        "template": "saathi_daily_reminder|en",
+        "components": {
+          "component": [
+            {
+              "bodyParameters": {
+                "parameter": [
+                  {
+                    "text": "={{ $('Build Daily Reminders').item.json.tplRecipient }}"
+                  },
+                  {
+                    "text": "={{ $('Build Daily Reminders').item.json.tplDate }}"
+                  },
+                  {
+                    "text": "={{ $('Build Daily Reminders').item.json.tplDetails }}"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "id": "02a6aef2-21a5-4481-8f08-b20b5f9738ed",
+      "name": "Send Daily Template",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1.1,
+      "position": [
+        1568,
+        192
+      ],
+      "webhookId": "8dcd39d3-07b7-46e1-959f-ab5611d2e51a",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "whatsAppApi": {
+          "id": "cred-saathi-whatsapp",
+          "name": "Saathi WhatsApp API"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "notes": "Active >24h Meta template fallback (saathi_daily_reminder|en, 3 params) for recipients outside the 24h window."
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.SAATHI_SUPABASE_URL || '').replace(/\\/+$/, '') + '/rest/v1/rpc/saathi_family_kill_switch_status' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "={{ $env.SAATHI_SUPABASE_SERVICE_KEY || '' }}"
+            },
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + ($env.SAATHI_SUPABASE_SERVICE_KEY || '') }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ p_family_id: $env.SAATHI_FAMILY_ID || '201fbf4e-f1c8-4088-af31-cda63884fdb3' }) }}",
+        "options": {
+          "timeout": 4000
+        }
+      },
+      "id": "91efeed2-0fd8-4bdd-a2de-f52dc981c7ff",
+      "name": "Check Supabase Kill Switch",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        120,
+        -24
+      ],
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Daily Morning Reminder Schedule": {
+      "main": [
+        [
+          {
+            "node": "Check Supabase Kill Switch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Active Events": {
+      "main": [
+        [
+          {
+            "node": "Load Active Family",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Active Family": {
+      "main": [
+        [
+          {
+            "node": "Build Daily Reminders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Reminder WhatsApp": {
+      "main": [
+        [
+          {
+            "node": "Log Reminder Sent",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Filter Parent Voice Targets",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Outside 24h Window",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Parent Voice Targets": {
+      "main": [
+        [
+          {
+            "node": "Send Parent Voice Audio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Daily Reminders": {
+      "main": [
+        [
+          {
+            "node": "Has Reminder Targets?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Reminder Targets?": {
+      "main": [
+        [
+          {
+            "node": "Send Reminder WhatsApp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Outside 24h Window": {
+      "main": [
+        [
+          {
+            "node": "Check Daily Template Ready",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Daily Template Ready": {
+      "main": [
+        [
+          {
+            "node": "Send Daily Template",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Supabase Kill Switch": {
+      "main": [
+        [
+          {
+            "node": "Load Active Events",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true,
+    "timezone": "Asia/Kolkata"
+  },
+  "versionId": "f2508e1a-637e-4a40-a606-7385aa5aad48",
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp",
+    "instanceId": "9ce8c0b2adde88876cee8329b59435becd4fe201ca9bf1f397c3a0ec21e5ee7d"
+  },
+  "nodeGroups": [
+    {
+      "id": "c55fb358-5d21-4540-8485-f134c51b8116",
+      "name": "Parent Voice Audio",
+      "nodeIds": [
+        "9850be02-4a65-466a-8fa2-bd8617c0c59a",
+        "864ac092-c16f-41ab-936a-2cf020c8a9f9"
+      ],
+      "description": "Follows up delivered parent reminders with playable Dakhini TTS audio."
+    },
+    {
+      "id": "807b45d1-7074-44f6-a3ff-a7df4f50cad2",
+      "name": "Prepare Reminders",
+      "nodeIds": [
+        "61c9fc5f-96bf-4fc4-94b1-dbb2456a3001",
+        "8fb53811-fae0-43f7-8c24-1b5c5c92048f",
+        "defa9033-5630-4d7a-beb3-8d121839faf7"
+      ],
+      "description": "Loads events & active Ring-1 family members and formats due IST reminders."
+    }
+  ],
+  "id": "wf-saathi-daily",
+  "tags": [
+    {
+      "updatedAt": "2026-12-02T12:02:27.354Z",
+      "createdAt": "2026-12-02T12:02:27.354Z",
+      "id": "Ht0otfapGRTFWbay",
+      "name": "saathi"
+    },
+    {
+      "updatedAt": "2026-12-02T15:32:42.578Z",
+      "createdAt": "2026-12-02T15:32:42.578Z",
+      "id": "DYl4jjKhJjE5jxWi",
+      "name": "whatsapp"
+    },
+    {
+      "updatedAt": "2026-12-02T15:32:42.647Z",
+      "createdAt": "2026-12-02T15:32:42.647Z",
+      "id": "CjY1KVpkF6EXgt5e",
+      "name": "step-5"
+    },
+    {
+      "updatedAt": "2026-12-03T14:09:36.110Z",
+      "createdAt": "2026-12-03T14:09:36.110Z",
+      "id": "q3pUbwajv8dixNaR",
+      "name": "schedule"
+    },
+    {
+      "updatedAt": "2026-12-03T14:17:21.545Z",
+      "createdAt": "2026-12-03T14:17:21.545Z",
+      "id": "8zrVxbfwOqgwtSBo",
+      "name": "reminders"
+    }
+  ]
+}

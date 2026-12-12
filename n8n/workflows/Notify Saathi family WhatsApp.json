@@ -1,0 +1,548 @@
+{
+  "name": "Notify Saathi family WhatsApp",
+  "nodes": [
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "notificationType"
+            },
+            {
+              "name": "targetScope"
+            },
+            {
+              "name": "excludePhone"
+            },
+            {
+              "name": "messageBody"
+            },
+            {
+              "name": "phoneNumberId"
+            },
+            {
+              "name": "allowSelf",
+              "type": "boolean"
+            }
+          ]
+        }
+      },
+      "id": "26031c27-c4e1-4cb8-a0b5-7441bc50ff92",
+      "name": "Receive Fanout Request",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "dt-saathi-members",
+          "cachedResultName": "saathi family members"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "active",
+              "condition": "isTrue"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "id": "ff5880f5-ddbd-42f2-a29d-ce253681fe55",
+      "name": "Load Active Family",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        224,
+        0
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "jsCode": "let killSwitchActive = false;\ntry {\n  const ks = $('Check Supabase Kill Switch').first()?.json;\n  if (ks && ks.kill_switch_active === true) killSwitchActive = true;\n} catch (e) {}\nif (killSwitchActive) return [];\n\nconst req = $('Receive Fanout Request').first().json || {};\nconst excludePhone = String(req.excludePhone || '').replace(/[^0-9]/g, '');\nconst allowSelf = Boolean(req.allowSelf);\nconst targetScope = String(req.targetScope || 'caregivers').trim();\nconst smartTruncate = (text, maxLen) => {\n  const s = String(text || '').trim();\n  if (s.length <= maxLen) return s;\n  const ctaMatch = s.match(/(\\n\\n[^\\n]*\\bAPPROVE\\b[^\\n]*)$/i);\n  const cta = ctaMatch ? ctaMatch[1] : '';\n  const budget = Math.max(40, maxLen - cta.length - 1);\n  let head = s.slice(0, budget);\n  const lastBreak = Math.max(head.lastIndexOf('\\n'), head.lastIndexOf(' '));\n  if (lastBreak > budget * 0.6) head = head.slice(0, lastBreak);\n  return (head.trimEnd() + '…' + cta).slice(0, maxLen);\n};\nconst messageBody = smartTruncate(String(req.messageBody || '').trim(), 4000);\nconst phoneNumberId = String(req.phoneNumberId || $env.META_PHONE_NUMBER_ID || '').trim();\nconst notificationType = String(req.notificationType || 'family_update').trim();\n\nif (!messageBody) {\n  return [];\n}\n\nconst cleanTpl = (s, maxLen, fallback) => {\n  const flat = String(s || '')\n    .replace(/\\*/g, '')\n    .replace(/\\r?\\n+/g, ' | ')\n    .replace(/\\t+/g, ' ')\n    .replace(/ {2,}/g, ' ')\n    .trim();\n  if (!flat) return fallback;\n  if (flat.length <= maxLen) return flat;\n  const ctaMatch = flat.match(/(\\|?\\s*[^|]*\\bAPPROVE\\b[^|]*)$/i);\n  const cta = ctaMatch ? ' ' + ctaMatch[1].trim() : '';\n  const budget = Math.max(30, maxLen - cta.length - 1);\n  let head = flat.slice(0, budget);\n  const lastSpace = head.lastIndexOf(' ');\n  if (lastSpace > budget * 0.6) head = head.slice(0, lastSpace);\n  return (head.trimEnd() + '…' + cta).trim().slice(0, maxLen) || fallback;\n};\n\nconst isUrgent108 = notificationType === 'urgent_108';\nconst nowMs = Date.now();\n\nconst isOptedOut = (val) => val === true || String(val || '').trim().toLowerCase() === 'true';\n\nconst isPaused = (pauseVal) => {\n  const raw = String(pauseVal || '').trim();\n  if (!raw) return false;\n  if (/^\\d{4}-\\d{2}-\\d{2}$/.test(raw)) {\n    const todayIst = new Date(nowMs + 330 * 60 * 1000).toISOString().slice(0, 10);\n    return raw >= todayIst;\n  }\n  const parsed = Date.parse(raw);\n  return !Number.isNaN(parsed) && parsed > nowMs;\n};\n\nconst getLocalHour = (tz) => {\n  try {\n    const hourStr = new Intl.DateTimeFormat('en-US', {\n      timeZone: tz,\n      hour: 'numeric',\n      hour12: false,\n    }).format(new Date(nowMs));\n    return Number(hourStr) % 24;\n  } catch {\n    return 12;\n  }\n};\n\nconst isInQuietHours = (member) => {\n  if (isUrgent108) return false;\n  const tz = String(member.timezone || (String(member.location || '').toLowerCase() === 'tokyo' ? 'Asia/Tokyo' : 'Asia/Kolkata')).trim() || 'Asia/Kolkata';\n  const hour = getLocalHour(tz);\n  if (tz === 'Asia/Tokyo') {\n    return hour >= 23 || hour < 7;\n  }\n  if (member.role === 'parent') {\n    return hour >= 21 || hour < 7;\n  }\n  return hour >= 23 || hour < 7;\n};\n\nconst lowerScope = targetScope.toLowerCase();\nconst isMemberScope = lowerScope.startsWith('member:');\nconst targetNames = isMemberScope\n  ? lowerScope\n      .slice('member:'.length)\n      .split(',')\n      .map(s => s.trim())\n      .filter(Boolean)\n  : [];\n\nconst alertTypeMap = {\n  urgent_108: 'Urgent 108 Health Alert',\n  health_checkin: 'Calm Health Check-In',\n  scam_alert: 'Elder Scam Shield Alert',\n  medical_hold: 'Needs Caregiver Approval',\n  medical_verified: 'Verified Health Update',\n  family_reminder: 'Family Reminder',\n  family_event: 'Family Schedule Update',\n};\nconst actionMap = {\n  urgent_108: 'Please call Ammi/Baba right away (or 108 if urgent).',\n  health_checkin: 'Please give them a calm call to check in.',\n  scam_alert: 'Please call to remind them not to click links or share OTPs.',\n  medical_hold: 'Reply APPROVE or REJECT here on WhatsApp to confirm and share.',\n};\n\nconst personMatch =\n  messageBody.match(/Person:\\s*([^\\n|]+)/i) ||\n  messageBody.match(/\\bfrom\\s+(Ammi|Baba|Zoya|Bilal|Imran)\\b/i) ||\n  messageBody.match(/\\b(Ammi|Baba|Zoya|Bilal|Imran)\\b/i);\n\nconst tplAlertType = cleanTpl(alertTypeMap[notificationType] || 'Saathi Family Alert', 80, 'Saathi Family Alert');\nconst tplPerson = cleanTpl(personMatch ? personMatch[1] : 'Shaik Family', 80, 'Shaik Family');\nconst tplDetails = cleanTpl(messageBody, 650, 'Check Saathi on WhatsApp for details.');\nconst tplAction = cleanTpl(actionMap[notificationType] || 'Reply on WhatsApp to open chat and view full details.', 140, 'Reply on WhatsApp to open chat.');\n\nconst members = $('Load Active Family').all().map(i => i.json || {});\nconst filtered = members\n  .map(m => ({\n    ...m,\n    cleanPhone: String(m.phoneNumber || '').replace(/[^0-9]/g, ''),\n    cleanName: String(m.memberName || '').trim().toLowerCase(),\n  }))\n  .filter(m => {\n    if (!m.cleanPhone) return false;\n    if (isOptedOut(m.optedOut)) return false;\n    if (isPaused(m.pauseUntil)) return false;\n    if (isInQuietHours(m)) return false;\n    if (!allowSelf && excludePhone && m.cleanPhone === excludePhone) return false;\n    if (isMemberScope) return targetNames.includes(m.cleanName);\n    if (lowerScope === 'caregivers') return m.role === 'caregiver';\n    if (lowerScope === 'parents') return m.role === 'parent';\n    if (lowerScope === 'all_family') return true;\n    return false;\n  })\n  .sort((a, b) => {\n    const roleA = a.role === 'caregiver' ? 0 : 1;\n    const roleB = b.role === 'caregiver' ? 0 : 1;\n    if (roleA !== roleB) return roleA - roleB;\n    return Number(a.alertPriority || 99) - Number(b.alertPriority || 99);\n  });\n\nreturn filtered.map(m => ({\n  json: {\n    recipientPhone: m.cleanPhone,\n    recipientName: String(m.memberName || 'Family Member'),\n    role: String(m.role || 'member'),\n    messageBody,\n    phoneNumberId,\n    notificationType,\n    templateName: 'saathi_caregiver_alert',\n    templateActive: true,\n    tplAlertType,\n    tplPerson,\n    tplDetails,\n    tplAction,\n  }\n}));"
+      },
+      "id": "badd0144-2c18-4f18-af59-1e1763bdd6c5",
+      "name": "Build Fanout Targets",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        0
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "phoneNumberId": "={{ $json.phoneNumberId }}",
+        "recipientPhoneNumber": "={{ $json.recipientPhone }}",
+        "textBody": "={{ $json.messageBody }}",
+        "additionalFields": {}
+      },
+      "id": "8d07f331-31d4-4fc9-8f11-f70df0e392ce",
+      "name": "Send Family WhatsApp",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1.1,
+      "position": [
+        672,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
+      "webhookId": "6ac9336e-4667-4729-976a-a80f0a8937dd",
+      "credentials": {
+        "whatsAppApi": {
+          "id": "cred-saathi-whatsapp",
+          "name": "Saathi WhatsApp API"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nconst results = items.map(i => i.json || {});\nconst delivered = results.filter(r => Array.isArray(r.messages) && r.messages.length > 0).length;\nconst skippedOrFailed = results.length - delivered;\nreturn [{\n  json: {\n    ok: true,\n    attempted: results.length,\n    delivered,\n    skippedOrFailed,\n    results,\n  }\n}];"
+      },
+      "id": "3cc86503-b883-4dc7-ab66-bc752868fb43",
+      "name": "Summarize Fanout Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        0
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "parent-fanout-check",
+              "leftValue": "={{ Array.isArray($json.messages) && $json.messages.length > 0 && $('Build Fanout Targets').item.json.role === 'parent' }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              },
+              "rightValue": ""
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          }
+        },
+        "options": {}
+      },
+      "id": "475b7621-568f-4d72-8b47-f50050ef2af8",
+      "name": "Filter Parent Voice Targets",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.4,
+      "position": [
+        896,
+        208
+      ],
+      "notes": "Selects only parent recipients whose WhatsApp text succeeded inside the 24h window."
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "cachedResultName": "Send Saathi WhatsApp voice audio",
+          "mode": "id",
+          "value": "wf-saathi-voice"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [],
+          "schema": [
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "recipientPhone",
+              "id": "recipientPhone",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "textBody",
+              "id": "textBody",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "phoneNumberId",
+              "id": "phoneNumberId",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "value": {
+            "phoneNumberId": "={{ $('Build Fanout Targets').item.json.phoneNumberId }}",
+            "recipientPhone": "={{ $('Build Fanout Targets').item.json.recipientPhone }}",
+            "textBody": "={{ $('Build Fanout Targets').item.json.messageBody }}"
+          }
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "id": "03520590-ec63-4958-9b87-656dcbf12208",
+      "name": "Send Parent Voice Audio",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        1120,
+        208
+      ],
+      "onError": "continueRegularOutput",
+      "notes": "Calls Send Saathi WhatsApp voice audio for each parent recipient in the fan-out."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "has-target-check",
+              "leftValue": "={{ Boolean(String($json.recipientPhone || '').trim() && String($json.messageBody || '').trim()) }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              },
+              "rightValue": ""
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          }
+        },
+        "options": {}
+      },
+      "id": "753d0aab-2ecf-445c-a7f1-0f020aac378a",
+      "name": "Has Active Targets?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        560,
+        0
+      ],
+      "notes": "P1-1 outbound guard ensuring non-empty recipientPhone and messageBody before WhatsApp send."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "template-active-check",
+              "leftValue": "={{ Boolean($('Build Fanout Targets').item.json.templateActive === true) }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              },
+              "rightValue": ""
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          }
+        },
+        "options": {}
+      },
+      "id": "82d1a364-79d8-4930-a597-0c237d13abbc",
+      "name": "Check Template Fallback Ready",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        896,
+        416
+      ],
+      "notes": "P1-2: Gate >24h template fallback ON now that saathi_caregiver_alert is active in Meta WhatsApp Manager."
+    },
+    {
+      "parameters": {
+        "phoneNumberId": "={{ $('Build Fanout Targets').item.json.phoneNumberId }}",
+        "recipientPhoneNumber": "={{ $('Build Fanout Targets').item.json.recipientPhone }}",
+        "template": "saathi_caregiver_alert|en",
+        "components": {
+          "component": [
+            {
+              "bodyParameters": {
+                "parameter": [
+                  {
+                    "text": "={{ $('Build Fanout Targets').item.json.tplAlertType }}"
+                  },
+                  {
+                    "text": "={{ $('Build Fanout Targets').item.json.tplPerson }}"
+                  },
+                  {
+                    "text": "={{ $('Build Fanout Targets').item.json.tplDetails }}"
+                  },
+                  {
+                    "text": "={{ $('Build Fanout Targets').item.json.tplAction }}"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "id": "277a61e1-282e-4765-a9a9-9704e24614c5",
+      "name": "Send Template Alert",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1.1,
+      "position": [
+        1120,
+        352
+      ],
+      "webhookId": "5d2fae17-618b-4f53-9f52-625429e5dc88",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "whatsAppApi": {
+          "id": "cred-saathi-whatsapp",
+          "name": "Saathi WhatsApp API"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "notes": "Active >24h Meta template fallback (saathi_caregiver_alert|en, 4 params) for recipients outside the 24h free-form window."
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.SAATHI_SUPABASE_URL || '').replace(/\\/+$/, '') + '/rest/v1/rpc/saathi_family_kill_switch_status' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "={{ $env.SAATHI_SUPABASE_SERVICE_KEY || '' }}"
+            },
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + ($env.SAATHI_SUPABASE_SERVICE_KEY || '') }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ p_family_id: $env.SAATHI_FAMILY_ID || '201fbf4e-f1c8-4088-af31-cda63884fdb3' }) }}",
+        "options": {
+          "timeout": 4000
+        }
+      },
+      "id": "39672447-99bb-42b1-b9f5-4d145d8ae100",
+      "name": "Check Supabase Kill Switch",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        120,
+        -120
+      ],
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Receive Fanout Request": {
+      "main": [
+        [
+          {
+            "node": "Check Supabase Kill Switch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Active Family": {
+      "main": [
+        [
+          {
+            "node": "Build Fanout Targets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Family WhatsApp": {
+      "main": [
+        [
+          {
+            "node": "Summarize Fanout Result",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Filter Parent Voice Targets",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Check Template Fallback Ready",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Parent Voice Targets": {
+      "main": [
+        [
+          {
+            "node": "Send Parent Voice Audio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Fanout Targets": {
+      "main": [
+        [
+          {
+            "node": "Has Active Targets?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Active Targets?": {
+      "main": [
+        [
+          {
+            "node": "Send Family WhatsApp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Template Fallback Ready": {
+      "main": [
+        [
+          {
+            "node": "Send Template Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Summarize Fanout Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Template Alert": {
+      "main": [
+        [
+          {
+            "node": "Summarize Fanout Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Supabase Kill Switch": {
+      "main": [
+        [
+          {
+            "node": "Load Active Family",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true,
+    "timezone": "Asia/Kolkata"
+  },
+  "versionId": "cb80113d-a0ac-42f9-9988-2a5b0e836276",
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp",
+    "instanceId": "9ce8c0b2adde88876cee8329b59435becd4fe201ca9bf1f397c3a0ec21e5ee7d"
+  },
+  "nodeGroups": [],
+  "id": "wf-saathi-notify",
+  "tags": [
+    {
+      "updatedAt": "2026-12-02T12:02:27.354Z",
+      "createdAt": "2026-12-02T12:02:27.354Z",
+      "id": "Ht0otfapGRTFWbay",
+      "name": "saathi"
+    },
+    {
+      "updatedAt": "2026-12-02T15:30:53.863Z",
+      "createdAt": "2026-12-02T15:30:53.863Z",
+      "id": "msALLOpxfcWORDpF",
+      "name": "subworkflow"
+    },
+    {
+      "updatedAt": "2026-12-02T15:32:42.578Z",
+      "createdAt": "2026-12-02T15:32:42.578Z",
+      "id": "DYl4jjKhJjE5jxWi",
+      "name": "whatsapp"
+    },
+    {
+      "updatedAt": "2026-12-02T15:32:42.647Z",
+      "createdAt": "2026-12-02T15:32:42.647Z",
+      "id": "CjY1KVpkF6EXgt5e",
+      "name": "step-5"
+    },
+    {
+      "updatedAt": "2026-12-03T14:05:51.775Z",
+      "createdAt": "2026-12-03T14:05:51.775Z",
+      "id": "gWlI7BXkA0KKRVFY",
+      "name": "fanout"
+    }
+  ]
+}
